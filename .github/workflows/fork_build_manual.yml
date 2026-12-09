@@ -824,7 +824,7 @@ jobs:
           RUN_ID="${{ github.run_id }}"
           RUN_NUMBER="${{ github.run_number }}"
           REPO="${{ github.repository }}"
-          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
           SOURCE_REPO="${{ github.event.inputs.source_repo }}"
           
           # Get Discord ID for mention
@@ -974,7 +974,7 @@ jobs:
                 for (i=1; size>=1024 && i<4; i++) size/=1024;
                 printf "%.1f %s", size, unit[i]
               }')
-              echo "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
+              echo "https://yes.nightly-gutter.workers.dev/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
             else
               echo ""
             fi
@@ -1001,7 +1001,7 @@ jobs:
           RUN_NUMBER="${{ github.run_number }}"
           RUN_ID="${{ github.run_id }}"
           REPO="${{ github.repository }}"
-          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
 
           # Get Discord ID for mention
           DISCORD_ID="${{ github.event.inputs.triggered_by }}"

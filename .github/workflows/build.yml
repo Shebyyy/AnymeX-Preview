@@ -911,7 +911,7 @@ jobs:
           RUN_ID="${GITHUB_RUN_ID}"
           RUN_NUMBER="${GITHUB_RUN_NUMBER}"
           REPO="${GITHUB_REPOSITORY}"
-          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
 
           case "$PLATFORM" in
             android) PLAT_EMOJI="📱" ;;
@@ -957,7 +957,7 @@ jobs:
           RUN_ID="${GITHUB_RUN_ID}"
           RUN_NUMBER="${GITHUB_RUN_NUMBER}"
           REPO="${GITHUB_REPOSITORY}"
-          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
 
           case "$PLATFORM" in
             android) PLAT_EMOJI="📱" ;;
@@ -1070,7 +1070,7 @@ jobs:
                 for (i=1; size>=1024 && i<4; i++) size/=1024;
                 printf "%.1f %s", size, unit[i]
               }')
-              echo "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
+              echo "https://yes.nightly-gutter.workers.dev/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
             else
               echo ""
             fi
@@ -1088,7 +1088,7 @@ jobs:
           RUN_NUMBER="${GITHUB_RUN_NUMBER}"
           RUN_ID="${GITHUB_RUN_ID}"
           REPO="${GITHUB_REPOSITORY}"
-          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
 
           # Load per-platform results
           RESULTS='${{ needs.collect-results.outputs.results_json }}'
