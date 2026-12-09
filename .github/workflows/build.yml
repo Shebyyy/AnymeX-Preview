@@ -911,7 +911,7 @@ jobs:
           RUN_ID="${GITHUB_RUN_ID}"
           RUN_NUMBER="${GITHUB_RUN_NUMBER}"
           REPO="${GITHUB_REPOSITORY}"
-          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
 
           case "$PLATFORM" in
             android) PLAT_EMOJI="📱" ;;
@@ -957,7 +957,7 @@ jobs:
           RUN_ID="${GITHUB_RUN_ID}"
           RUN_NUMBER="${GITHUB_RUN_NUMBER}"
           REPO="${GITHUB_REPOSITORY}"
-          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
 
           case "$PLATFORM" in
             android) PLAT_EMOJI="📱" ;;
@@ -1088,7 +1088,8 @@ jobs:
           RUN_NUMBER="${GITHUB_RUN_NUMBER}"
           RUN_ID="${GITHUB_RUN_ID}"
           REPO="${GITHUB_REPOSITORY}"
-          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          ARTIFACTS_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
 
           # Load per-platform results
           RESULTS='${{ needs.collect-results.outputs.results_json }}'
@@ -1188,10 +1189,10 @@ jobs:
               '. + [{"name": "🏗️ Build Status", "value": $value, "inline": false}]')
           fi
 
-          DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | Release\n🏷️ Tag: %s\n\n[🔗 View Run](%s)' \
+          DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | Release\n🏷️ Tag: %s\n\n[🔗 View Run](%s)\n[📦 All Artifacts (No Login)](%s)' \
             "$OVERALL_EMOJI" "$OVERALL_LABEL" \
             "$RUN_NUMBER" "$TAG" \
-            "$ACTION_URL")
+            "$ACTION_URL" "$ARTIFACTS_URL")
 
           PAYLOAD=$(printf '%s' "$FIELDS" | jq \
             --arg tag "$TAG" \

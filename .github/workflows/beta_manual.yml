@@ -880,7 +880,7 @@ jobs:
           RUN_ID="${{ github.run_id }}"
           RUN_NUMBER="${{ github.run_number }}"
           REPO="${{ github.repository }}"
-          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
           PR_NUMBERS="${{ github.event.inputs.pr_numbers }}"
           
           # Get Discord ID for mention
@@ -1072,7 +1072,8 @@ jobs:
           RUN_NUMBER="${{ github.run_number }}"
           RUN_ID="${{ github.run_id }}"
           REPO="${{ github.repository }}"
-          ACTION_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
+          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          ARTIFACTS_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
 
           # Get Discord ID for mention
           DISCORD_ID="${{ github.event.inputs.triggered_by }}"
@@ -1242,11 +1243,11 @@ jobs:
           fi
 
           # Build description
-          DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | %s\n👤 Triggered by: %s\n🔀 Merged PRs:%s\n🖥️ Platforms: %s\n\n[🔗 View Run](%s)' \
+          DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | %s\n👤 Triggered by: %s\n🔀 Merged PRs:%s\n🖥️ Platforms: %s\n\n[🔗 View Run](%s)\n[📦 All Artifacts (No Login)](%s)' \
             "$OVERALL_EMOJI" "$OVERALL_LABEL" \
             "$RUN_NUMBER" "$BUILD_TYPE" \
             "$TRIGGERED_BY" "$PR_DISPLAY" "$PLATFORMS" \
-            "$ACTION_URL")
+            "$ACTION_URL" "$ARTIFACTS_URL")
 
           PAYLOAD=$(printf '%s' "$FIELDS" | jq \
             --arg tag "$TAG" \
