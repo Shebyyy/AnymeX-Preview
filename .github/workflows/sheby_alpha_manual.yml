@@ -310,6 +310,11 @@ jobs:
           distribution: "adopt"
           java-version: "17"
 
+      - name: Install unzip for Flutter setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
