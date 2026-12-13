@@ -50,7 +50,7 @@ on:
         default: ""
 
 env:
-  FLUTTER_VERSION: "3.47.9"
+  FLUTTER_VERSION: "3.50.0"
   ZSIGN_VERSION: "0.7"
 
 jobs:
@@ -210,7 +210,14 @@ jobs:
         shell: bash
         run: |
           BUILD_TYPE="${{ github.event.inputs.build_type }}"
-          if [[ "$BUILD_TYPE" == "alpha" ]]; then
+          EFFECTIVE_TAG="${{ needs.resolve-tag.outputs.effective_tag }}"
+          echo "EFFECTIVE_TAG=$EFFECTIVE_TAG" >> $GITHUB_ENV
+
+          # The effective tag can be alpha even when the selected build type
+          # is stable (for example, a beta tag is converted to alpha above).
+          # Use either signal so renaming and Google Services configuration
+          # agree about whether this is an alpha build.
+          if [[ "$BUILD_TYPE" == "alpha" || "$EFFECTIVE_TAG" == *"-alpha" ]]; then
             echo "IS_ALPHA_BUILD=true" >> $GITHUB_ENV
             echo "🔵 Alpha build — caching disabled"
           else
@@ -218,9 +225,6 @@ jobs:
             echo "🟢 Stable build — caching enabled"
           fi
 
-          # Determine effective tag
-          EFFECTIVE_TAG="${{ needs.resolve-tag.outputs.effective_tag }}"
-          echo "EFFECTIVE_TAG=$EFFECTIVE_TAG" >> $GITHUB_ENV
           echo "✅ Using tag: $EFFECTIVE_TAG"
 
       # ── Toolchain ─────────────────────────────
@@ -324,7 +328,7 @@ jobs:
               echo "✅ Patched $f"
             fi
           done
-          rm -f app/google-services.json
+          find app -type f -name 'google-services.json' -delete
           echo "Remaining google-services references:"
           grep -rn "google-services" app/build.gradle* build.gradle* settings.gradle* 2>/dev/null || echo "✅ None"
           echo "✅ Google Services disabled"
