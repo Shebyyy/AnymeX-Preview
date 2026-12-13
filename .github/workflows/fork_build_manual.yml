@@ -212,12 +212,7 @@ jobs:
           BUILD_TYPE="${{ github.event.inputs.build_type }}"
           EFFECTIVE_TAG="${{ needs.resolve-tag.outputs.effective_tag }}"
           echo "EFFECTIVE_TAG=$EFFECTIVE_TAG" >> $GITHUB_ENV
-
-          # The effective tag can be alpha even when the selected build type
-          # is stable (for example, a beta tag is converted to alpha above).
-          # Use either signal so renaming and Google Services configuration
-          # agree about whether this is an alpha build.
-          if [[ "$BUILD_TYPE" == "alpha" || "$EFFECTIVE_TAG" == *"-alpha" ]]; then
+          if [[ "$BUILD_TYPE" == "alpha" ]]; then
             echo "IS_ALPHA_BUILD=true" >> $GITHUB_ENV
             echo "🔵 Alpha build — caching disabled"
           else
@@ -271,6 +266,7 @@ jobs:
 
       # ── Alpha rename ───────────────────────────
       - name: Auto rename for alpha build
+        if: github.event.inputs.build_type == 'alpha'
         shell: bash
         run: |
           cd main-repo
