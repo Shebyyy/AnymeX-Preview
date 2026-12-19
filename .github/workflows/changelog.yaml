@@ -175,13 +175,13 @@ jobs:
 
       - name: Debug Commit Log
         if: ${{ steps.check_jobs.outputs.all_jobs_success == 'true' }}
-        run: git log ${{ env.prev_tag }}..${{ env.current_tag }} --pretty=format:'%h %s'
+        run: git log --no-merges ${{ env.prev_tag }}..${{ env.current_tag }} --pretty=format:'%h %s'
 
       - name: Get Commit Messages Between Tags
         id: get_commits
         if: ${{ steps.check_jobs.outputs.all_jobs_success == 'true' }}
         run: |
-          git log ${{ env.prev_tag }}..${{ env.current_tag }} --pretty=format:'%h|||%s' > commits.tmp
+          git log --no-merges ${{ env.prev_tag }}..${{ env.current_tag }} --pretty=format:'%h|%s' > commits.tmp
           echo "commits_file=commits.tmp" >> $GITHUB_OUTPUT
 
       - name: Categorize Commits
@@ -192,8 +192,10 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           echo "Categorizing commits..."
-          FEATURES=""; BUG_FIXES=""; REFACTORS=""; STYLE_CHANGES=""; PERFORMANCE=""; CHORES=""
+          FEATURES=""; BUG_FIXES=""; REFACTORS=""; STYLE_CHANGES=""; PERFORMANCE=""; CHORES=""; OTHER_CHANGES=""
           REPO_URL="https://github.com/${{ github.repository }}"
+          CONV_RE='^([a-z]+)(\([^)]+\))?(!)?:[[:space:]]*'
+          STRIP_RE='^[A-Za-z]+(\([^)]+\))?!?:[[:space:]]*'
 
           get_author_username() {
             local commit_sha="$1"
@@ -202,32 +204,48 @@ jobs:
             echo "$response" | jq -r '.author.login // "ghost"'
           }
 
-          while read -r HASH MESSAGE; do
+          while IFS='|' read -r HASH MESSAGE || [ -n "$HASH" ]; do
+            HASH=$(echo "$HASH" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            MESSAGE=$(echo "$MESSAGE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
             [ -z "$HASH" ] && continue
 
             AUTHOR_USERNAME=$(get_author_username "$HASH")
             echo "Processing commit: $HASH - $MESSAGE by $AUTHOR_USERNAME"
 
-            if [[ "$MESSAGE" =~ ^feat: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed 's/^feat: //')
-              FEATURES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE" =~ ^(fix|bug|improvement|patch): ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^(fix|bug|improvement|patch): //')
-              BUG_FIXES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE" =~ ^refactor: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed 's/^refactor: //')
-              REFACTORS+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE" =~ ^style: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed 's/^style: //')
-              STYLE_CHANGES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE" =~ ^perf: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed 's/^perf: //')
-              PERFORMANCE+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE" =~ ^(chore|docs|build|ci): ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^(chore|docs|build|ci): //')
-              CHORES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+            MESSAGE_LOWER=$(echo "$MESSAGE" | tr '[:upper:]' '[:lower:]')
+            if [[ "$MESSAGE_LOWER" =~ $CONV_RE ]]; then
+              COMMIT_TYPE="${BASH_REMATCH[1]}"
+              DESCR=$(echo "$MESSAGE" | sed -E "s/$STRIP_RE//")
+              [ -z "$DESCR" ] && DESCR="$MESSAGE"
+            else
+              COMMIT_TYPE=""
+              DESCR="$MESSAGE"
             fi
-          done < <(git log ${{ env.prev_tag }}..${{ env.current_tag }} --pretty=format:'%h %s')
+
+            case "$COMMIT_TYPE" in
+              feat)
+                FEATURES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              fix|bug|improvement|patch)
+                BUG_FIXES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              refactor)
+                REFACTORS+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              style)
+                STYLE_CHANGES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              perf)
+                PERFORMANCE+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              chore|docs|build|ci)
+                CHORES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              *)
+                OTHER_CHANGES+="- [֍]($REPO_URL/commit/$HASH) $MESSAGE by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+            esac
+          done < commits.tmp
 
           echo "### 🆕 Changelog" > CHANGELOG.md
           [ -n "$FEATURES" ] && echo -e "### 🌟 Features\n$FEATURES\n" >> CHANGELOG.md
@@ -236,6 +254,7 @@ jobs:
           [ -n "$STYLE_CHANGES" ] && echo -e "### 🎨 Style Changes\n$STYLE_CHANGES\n" >> CHANGELOG.md
           [ -n "$PERFORMANCE" ] && echo -e "### 🚀 Performance Improvements\n$PERFORMANCE\n" >> CHANGELOG.md
           [ -n "$CHORES" ] && echo -e "### 🧹 Chores & Documentation\n$CHORES\n" >> CHANGELOG.md
+          [ -n "$OTHER_CHANGES" ] && echo -e "### 📦 Other Changes\n$OTHER_CHANGES\n" >> CHANGELOG.md
 
           CURRENT_TAG_SAFE=$(echo "${{ env.current_tag }}")
           echo "![Total Downloads](https://img.shields.io/github/downloads/RyanYuuki/AnymeX/total?style=for-the-badge&label=TOTAL%20DOWNLOADS&labelColor=black&color=white) ![Current Release](https://img.shields.io/github/downloads/RyanYuuki/AnymeX/${CURRENT_TAG_SAFE}/total?style=for-the-badge&label=CURRENT%20RELEASE&labelColor=black&color=white)" >> CHANGELOG.md
@@ -410,17 +429,17 @@ jobs:
           
           if [ "${{ steps.get_last_commit.outputs.is_first_run }}" = "true" ]; then
             echo "First run - getting last 20 commits up to $END_COMMIT"
-            git log -20 --pretty=format:'%h|%s' $END_COMMIT > commits.tmp
+            git log --no-merges -20 --pretty=format:'%h|%s' $END_COMMIT > commits.tmp
           else
             LAST_COMMIT="${{ steps.get_last_commit.outputs.last_commit }}"
             echo "Getting commits from $LAST_COMMIT to $END_COMMIT"
             
             # Check if the commit exists in the repo
             if git cat-file -e "$LAST_COMMIT" 2>/dev/null; then
-              git log $LAST_COMMIT..$END_COMMIT --pretty=format:'%h|%s' > commits.tmp
+              git log --no-merges $LAST_COMMIT..$END_COMMIT --pretty=format:'%h|%s' > commits.tmp
             else
               echo "⚠️ Last commit $LAST_COMMIT not found, using last 20 commits up to $END_COMMIT"
-              git log -20 --pretty=format:'%h|%s' $END_COMMIT > commits.tmp
+              git log --no-merges -20 --pretty=format:'%h|%s' $END_COMMIT > commits.tmp
             fi
           fi
           
@@ -435,9 +454,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "Categorizing commits..."
-          FEATURES=""; BUG_FIXES=""; REFACTORS=""; STYLE_CHANGES=""; PERFORMANCE=""; CHORES=""
+          FEATURES=""; BUG_FIXES=""; REFACTORS=""; STYLE_CHANGES=""; PERFORMANCE=""; CHORES=""; OTHER_CHANGES=""
           REPO_URL="https://github.com/RyanYuuki/AnymeX"
           MAIN_REPO="RyanYuuki/AnymeX"
+          CONV_RE='^([a-z]+)(\([^)]+\))?(!)?:[[:space:]]*'
+          STRIP_RE='^[A-Za-z]+(\([^)]+\))?!?:[[:space:]]*'
 
           get_author_username() {
             local commit_sha="$1"
@@ -446,7 +467,7 @@ jobs:
             echo "$response" | jq -r '.author.login // "ghost"'
           }
 
-          while IFS='|' read -r HASH MESSAGE; do
+          while IFS='|' read -r HASH MESSAGE || [ -n "$HASH" ]; do
             [ -z "$HASH" ] && continue
             # Remove leading/trailing whitespace (xargs breaks on unmatched quotes)
             HASH=$(echo "$HASH" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -456,47 +477,40 @@ jobs:
             AUTHOR_USERNAME=$(get_author_username "$HASH")
             echo "Processing commit: $HASH - $MESSAGE by $AUTHOR_USERNAME"
 
-            # Case-insensitive matching using lowercase
+            # Case-insensitive matching supporting optional scope and breaking (!) marker
             MESSAGE_LOWER=$(echo "$MESSAGE" | tr '[:upper:]' '[:lower:]')
-
-            # Extract description by removing prefix (case-insensitive)
-            if [[ "$MESSAGE_LOWER" =~ ^feat: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Ff]eat:[[:space:]]*//')
-              FEATURES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^fix: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Ff]ix:[[:space:]]*//')
-              BUG_FIXES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^bug: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Bb]ug:[[:space:]]*//')
-              BUG_FIXES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^improvement: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Ii]mprovement:[[:space:]]*//')
-              BUG_FIXES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^patch: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Pp]atch:[[:space:]]*//')
-              BUG_FIXES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^refactor: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Rr]efactor:[[:space:]]*//')
-              REFACTORS+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^style: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Ss]tyle:[[:space:]]*//')
-              STYLE_CHANGES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^perf: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Pp]erf:[[:space:]]*//')
-              PERFORMANCE+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^chore: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Cc]hore:[[:space:]]*//')
-              CHORES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^docs: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Dd]ocs:[[:space:]]*//')
-              CHORES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^build: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Bb]uild:[[:space:]]*//')
-              CHORES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
-            elif [[ "$MESSAGE_LOWER" =~ ^ci: ]]; then
-              DESCR=$(echo "$MESSAGE" | sed -E 's/^[Cc]i:[[:space:]]*//')
-              CHORES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+            if [[ "$MESSAGE_LOWER" =~ $CONV_RE ]]; then
+              COMMIT_TYPE="${BASH_REMATCH[1]}"
+              DESCR=$(echo "$MESSAGE" | sed -E "s/$STRIP_RE//")
+              [ -z "$DESCR" ] && DESCR="$MESSAGE"
+            else
+              COMMIT_TYPE=""
+              DESCR="$MESSAGE"
             fi
+
+            case "$COMMIT_TYPE" in
+              feat)
+                FEATURES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              fix|bug|improvement|patch)
+                BUG_FIXES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              refactor)
+                REFACTORS+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              style)
+                STYLE_CHANGES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              perf)
+                PERFORMANCE+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              chore|docs|build|ci)
+                CHORES+="- [֍]($REPO_URL/commit/$HASH) $DESCR by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+              *)
+                OTHER_CHANGES+="- [֍]($REPO_URL/commit/$HASH) $MESSAGE by @${AUTHOR_USERNAME}"$'\n'
+                ;;
+            esac
           done < main-repo/commits.tmp
 
           {
@@ -514,6 +528,7 @@ jobs:
             [ -n "$STYLE_CHANGES" ] && echo -e "### 🎨 Style Changes\n$STYLE_CHANGES\n"
             [ -n "$PERFORMANCE" ] && echo -e "### 🚀 Performance Improvements\n$PERFORMANCE\n"
             [ -n "$CHORES" ] && echo -e "### 🧹 Chores & Documentation\n$CHORES\n"
+            [ -n "$OTHER_CHANGES" ] && echo -e "### 📦 Other Changes\n$OTHER_CHANGES\n"
           } > CHANGELOG-BETA.md
 
           CURRENT_TAG_SAFE="${{ needs.check-tag.outputs.current_tag }}"

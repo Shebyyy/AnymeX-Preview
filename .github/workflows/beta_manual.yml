@@ -303,6 +303,11 @@ jobs:
           distribution: "adopt"
           java-version: "17"
 
+      - name: Install unzip for Flutter setup (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -667,7 +672,7 @@ jobs:
           cat > AppDir/anymex.desktop << EOF
           [Desktop Entry]
           Name=${APP_NAME}
-          Exec=usr/bin/anymex
+          Exec=usr/bin/anymex %u
           Icon=anymex
           MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
           Type=Application
@@ -712,7 +717,7 @@ jobs:
           cat > %{buildroot}/usr/share/applications/anymex.desktop << 'EOL'
           [Desktop Entry]
           Name=AnymeX
-          Exec=/usr/bin/anymex
+          Exec=/usr/bin/anymex %u
           Icon=anymex
           MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
           Type=Application
@@ -1045,7 +1050,7 @@ jobs:
                 for (i=1; size>=1024 && i<4; i++) size/=1024;
                 printf "%.1f %s", size, unit[i]
               }')
-              echo "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
+              echo "https://yes.nightly-gutter.workers.dev/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
             else
               echo ""
             fi
@@ -1073,6 +1078,7 @@ jobs:
           RUN_ID="${{ github.run_id }}"
           REPO="${{ github.repository }}"
           ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
+          ARTIFACTS_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
 
           # Get Discord ID for mention
           DISCORD_ID="${{ github.event.inputs.triggered_by }}"
@@ -1242,11 +1248,11 @@ jobs:
           fi
 
           # Build description
-          DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | %s\n👤 Triggered by: %s\n🔀 Merged PRs:%s\n🖥️ Platforms: %s\n\n[🔗 View Run](%s)' \
+          DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | %s\n👤 Triggered by: %s\n🔀 Merged PRs:%s\n🖥️ Platforms: %s\n\n[🔗 View Run](%s)\n[📦 All Artifacts (No Login)](%s)' \
             "$OVERALL_EMOJI" "$OVERALL_LABEL" \
             "$RUN_NUMBER" "$BUILD_TYPE" \
             "$TRIGGERED_BY" "$PR_DISPLAY" "$PLATFORMS" \
-            "$ACTION_URL")
+            "$ACTION_URL" "$ARTIFACTS_URL")
 
           PAYLOAD=$(printf '%s' "$FIELDS" | jq \
             --arg tag "$TAG" \
