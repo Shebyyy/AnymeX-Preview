@@ -5,6 +5,10 @@ on:
       - "v*"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
 env:
   FLUTTER_VERSION: "3.50.0"
   ZSIGN_VERSION: "0.7"
