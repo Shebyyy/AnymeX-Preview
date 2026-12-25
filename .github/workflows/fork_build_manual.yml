@@ -241,10 +241,10 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('main-repo/**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      - uses: actions/setup-java@v3
+      - uses: actions/setup-java@v4
         if: matrix.platform == 'android' || matrix.platform == 'linux' || matrix.platform == 'windows' || matrix.platform == 'macos'
         with:
-          distribution: "adopt"
+          distribution: "temurin"
           java-version: "17"
 
       - name: Install unzip for Flutter setup (Windows)
