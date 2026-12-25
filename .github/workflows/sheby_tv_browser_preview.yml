@@ -27,6 +27,15 @@ on:
         description: "Branch to clone from Shebyyy/AnymeX (set automatically by the Discord bot)"
         required: false
         default: "tv"
+      tv_target:
+        description: "TV system image (all API 36 x86_64)"
+        required: false
+        default: "android-tv"
+        type: choice
+        options:
+          - android-tv
+          - google-tv
+          - google-tv-ps16k
       session_minutes:
         description: "How many minutes to keep the TV session alive"
         required: false
@@ -488,7 +497,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
-          target: android-tv
+          target: ${{ inputs.tv_target || 'android-tv' }}
           arch: x86_64
           profile: tv_1080p
           cores: 4
@@ -538,10 +547,10 @@ jobs:
             esac
             MENTION=$([ -n "$DISCORD_ID" ] && echo "<@${DISCORD_ID}>" || echo "")
 
-            DESCRIPTION=$(printf '📺 **Android TV Emulator is Live!**\n\n🔗 **Open in Browser:** %s\n🔑 **VNC Password:** `%s`\n\n⚙️ Build #%s | %s | `%s`\n🌿 Branch: `%s`\n⏱️ Alive for: %s min (cancel run when done)\n🎮 **Controls:** Click canvas → Arrow keys = D-pad | Enter = Select | Esc = Back\n📱 **Clickable remote:** Sidebar `...` → Directional Pad\n\n[🔗 View Run](%s)' \
+            DESCRIPTION=$(printf '📺 **Android TV Emulator is Live!**\n\n🔗 **Open in Browser:** %s\n🔑 **VNC Password:** `%s`\n\n⚙️ Build #%s | %s | `%s`\n🌿 Branch: `%s` | Target: `%s` (API 36)\n⏱️ Alive for: %s min (cancel run when done)\n🎮 **Controls:** Click canvas → Arrow keys = D-pad | Enter = Select | Esc = Back\n📱 **Clickable remote:** Sidebar `...` → Directional Pad\n\n[🔗 View Run](%s)' \
               "$BROWSER_URL" "$VNC_PASS" \
               "${{ github.run_number }}" "${{ github.event.inputs.build_type }}" "${EFFECTIVE_TAG}" \
-              "${{ github.event.inputs.source_branch }}" "${{ inputs.session_minutes }}" \
+              "${{ github.event.inputs.source_branch }}" "${{ inputs.tv_target || 'android-tv' }}" "${{ inputs.session_minutes }}" \
               "$ACTION_URL")
 
             PAYLOAD=$(jq -n \
