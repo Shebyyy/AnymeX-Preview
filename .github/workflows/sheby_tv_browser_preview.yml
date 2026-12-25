@@ -487,7 +487,7 @@ jobs:
       - name: Boot Android TV & Stream to Browser
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
+          api-level: 36
           target: android-tv
           arch: x86_64
           profile: tv_1080p
