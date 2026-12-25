@@ -528,4 +528,41 @@ jobs:
             echo "Arrow keys = D-pad | Enter = Select | Esc = Back"
             echo "========================================================"
 
+            BROWSER_URL="${TUNNEL_URL}/vnc.html?autoconnect=true&resize=scale"
+            ACTION_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            DISCORD_ID=""
+            case "${{ github.actor }}" in
+              Shebyyy)         DISCORD_ID="612532963938271232" ;;
+              RyanYuuki)       DISCORD_ID="981190698090967070" ;;
+              *)               DISCORD_ID="" ;;
+            esac
+            MENTION=$([ -n "$DISCORD_ID" ] && echo "<@${DISCORD_ID}>" || echo "")
+
+            DESCRIPTION=$(printf '📺 **Android TV Emulator is Live!**\n\n🔗 **Open in Browser:** %s\n🔑 **VNC Password:** `%s`\n\n⚙️ Build #%s | %s | `%s`\n🌿 Branch: `%s`\n⏱️ Alive for: %s min (cancel run when done)\n🎮 **Controls:** Click canvas → Arrow keys = D-pad | Enter = Select | Esc = Back\n📱 **Clickable remote:** Sidebar `...` → Directional Pad\n\n[🔗 View Run](%s)' \
+              "$BROWSER_URL" "$VNC_PASS" \
+              "${{ github.run_number }}" "${{ github.event.inputs.build_type }}" "${EFFECTIVE_TAG}" \
+              "${{ github.event.inputs.source_branch }}" "${{ inputs.session_minutes }}" \
+              "$ACTION_URL")
+
+            PAYLOAD=$(jq -n \
+              --arg title "📺 Sheby Android TV Preview: ${EFFECTIVE_TAG}" \
+              --arg description "$DESCRIPTION" \
+              --argjson color 3066993 \
+              --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
+              '{
+                "embeds": [{
+                  "title": $title,
+                  "description": $description,
+                  "color": $color,
+                  "timestamp": $timestamp
+                }]
+              }')
+            if [ -n "$MENTION" ]; then
+              PAYLOAD=$(echo "$PAYLOAD" | jq --arg mention "$MENTION" '. + {"content": $mention}')
+            fi
+            curl -s -X POST "${{ secrets.DISCORD_WEBHOOK_BUILDS }}" \
+              -H "Content-Type: application/json" \
+              -d "$PAYLOAD" || echo "⚠️ Failed to send Discord notification"
+            echo "✅ Discord notification sent"
+
             sleep $(( ${{ inputs.session_minutes }} * 60 ))
