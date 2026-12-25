@@ -483,7 +483,7 @@ jobs:
       - name: Install Xvfb, noVNC, and Cloudflared
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb x11vnc novnc websockify openssl
+          sudo apt-get install -y xvfb x11vnc novnc websockify openssl libpulse0
           curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb" -o cloudflared.deb
           sudo dpkg -i cloudflared.deb
           rm -f cloudflared.deb
