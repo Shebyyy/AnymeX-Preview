@@ -1,0 +1,531 @@
+name: Build Shebyyy/AnymeX Android TV Preview (x86_64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_numbers:
+        description: "PR numbers to merge before building (comma-separated, e.g. 123,456,789). Leave empty to skip."
+        required: false
+        default: ""
+      build_type:
+        description: "Build type"
+        required: true
+        default: "alpha"
+        type: choice
+        options:
+          - stable
+          - alpha
+      tag_override:
+        description: "Version tag (e.g. v3.0.4-alpha or v3.0.4). Leave empty to auto-use latest release tag from this repo."
+        required: false
+        default: ""
+      triggered_by:
+        description: "GitHub username of who triggered this build (set automatically by the Discord bot)"
+        required: false
+        default: ""
+      source_branch:
+        description: "Branch to clone from Shebyyy/AnymeX (set automatically by the Discord bot)"
+        required: false
+        default: "tv"
+      session_minutes:
+        description: "How many minutes to keep the TV session alive"
+        required: false
+        default: "20"
+
+env:
+  FLUTTER_VERSION: "3.50.0"
+  DISPLAY: ":99"
+
+jobs:
+
+  # ─────────────────────────────────────────────
+  # Resolve version tag
+  # ─────────────────────────────────────────────
+  resolve-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      effective_tag: ${{ steps.get-tag.outputs.effective_tag }}
+    steps:
+      - name: Resolve effective tag
+        id: get-tag
+        shell: bash
+        run: |
+          TAG_OVERRIDE="${{ github.event.inputs.tag_override }}"
+
+          if [ -n "$TAG_OVERRIDE" ]; then
+            echo "📌 Using provided tag: $TAG_OVERRIDE"
+            RAW_TAG="$TAG_OVERRIDE"
+          else
+            echo "🔍 No tag provided — fetching latest release from ${{ github.repository }}..."
+            RAW_TAG=$(curl -s \
+              -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
+              | jq -r '.tag_name')
+
+            if [ -z "$RAW_TAG" ] || [ "$RAW_TAG" = "null" ]; then
+              echo "❌ Could not fetch latest release tag — please provide tag_override manually"
+              exit 1
+            fi
+
+            echo "✅ Latest release tag: $RAW_TAG"
+          fi
+
+          # Replace -beta suffix with -alpha (e.g. v3.0.7+5-beta → v3.0.7+5-alpha)
+          EFFECTIVE_TAG="${RAW_TAG/-beta/-alpha}"
+          if [ "$EFFECTIVE_TAG" != "$RAW_TAG" ]; then
+            echo "🔄 Replaced -beta with -alpha: $RAW_TAG → $EFFECTIVE_TAG"
+          fi
+
+          echo "effective_tag=$EFFECTIVE_TAG" >> $GITHUB_OUTPUT
+
+  # ─────────────────────────────────────────────
+  # Main build + Android TV browser preview job
+  # ─────────────────────────────────────────────
+  build:
+    needs: [resolve-tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          path: alpha-repo
+
+      # ── Clone main repo ──────────────────────
+      - name: Clone Main Repository
+        shell: bash
+        run: |
+          echo "════════════════════════════════════════════"
+          echo "  Cloning Main Repository"
+          echo "════════════════════════════════════════════"
+          BRANCH="${{ github.event.inputs.source_branch }}"
+          BRANCH="${BRANCH:-tv}"
+          git clone --branch "$BRANCH" https://github.com/Shebyyy/AnymeX.git main-repo
+          echo "✅ Cloned Shebyyy/AnymeX (branch: $BRANCH) to main-repo/"
+
+      # ── Merge PRs ────────────────────────────
+      - name: Merge Pull Requests
+        shell: bash
+        run: |
+          PR_INPUT="${{ github.event.inputs.pr_numbers }}"
+
+          if [ -z "$PR_INPUT" ]; then
+            echo "ℹ️  No PR numbers provided — skipping merge step."
+            exit 0
+          fi
+
+          echo "════════════════════════════════════════════"
+          echo "  Merging Pull Requests: $PR_INPUT"
+          echo "════════════════════════════════════════════"
+
+          cd main-repo
+          git config user.email "ci-bot@github.com"
+          git config user.name "CI Bot"
+
+          IFS=',' read -ra PRS <<< "$PR_INPUT"
+          ERRORS=0
+
+          for PR in "${PRS[@]}"; do
+            PR=$(echo "$PR" | xargs)
+            echo ""
+            echo "────────────────────────────────────────────"
+            echo "  Processing PR #$PR"
+            echo "────────────────────────────────────────────"
+
+            FETCH_RESULT=$(git fetch origin "refs/pull/$PR/head:pr/$PR" 2>&1)
+            if [ $? -ne 0 ]; then
+              echo "❌ Failed to fetch PR #$PR"
+              echo "   $FETCH_RESULT"
+              ERRORS=$((ERRORS + 1))
+              continue
+            fi
+
+            echo "✅ Fetched PR #$PR"
+
+            MERGE_RESULT=$(git merge "pr/$PR" --no-ff -m "ci: merge PR #$PR for build" 2>&1)
+            if [ $? -ne 0 ]; then
+              echo "❌ Merge conflict in PR #$PR:"
+              echo "$MERGE_RESULT"
+              git merge --abort 2>/dev/null || true
+              ERRORS=$((ERRORS + 1))
+            else
+              echo "✅ Merged PR #$PR successfully"
+            fi
+          done
+
+          echo ""
+          echo "════════════════════════════════════════════"
+          if [ $ERRORS -gt 0 ]; then
+            echo "❌ $ERRORS PR(s) failed to merge — aborting build"
+            echo "════════════════════════════════════════════"
+            exit 1
+          else
+            echo "✅ All PRs merged successfully"
+            echo "════════════════════════════════════════════"
+          fi
+
+      # ── Copy alpha assets ─────────────────────
+      - name: Copy Alpha Assets to Main Repo
+        if: github.event.inputs.build_type == 'alpha'
+        shell: bash
+        run: |
+          echo "════════════════════════════════════════════"
+          echo "  Copying Alpha Assets"
+          echo "════════════════════════════════════════════"
+
+          cp -r alpha-repo/logo_alpha/android/app/src/main/res/* main-repo/android/app/src/main/res/
+          echo "✅ Android icons copied"
+
+          cp -r alpha-repo/logo_alpha/ios/Runner/Assets.xcassets/AppIcon.appiconset/* main-repo/ios/Runner/Assets.xcassets/AppIcon.appiconset/
+          echo "✅ iOS icons copied"
+
+          cp -r alpha-repo/logo_alpha/macos/Runner/Assets.xcassets/AppIcon.appiconset/* main-repo/macos/Runner/Assets.xcassets/AppIcon.appiconset/
+          echo "✅ macOS icons copied"
+
+          cp alpha-repo/logo_alpha/windows/runner/resources/app_icon.ico main-repo/windows/runner/resources/
+          cp alpha-repo/logo_alpha/anymex.ico main-repo/
+          echo "✅ Windows icons copied"
+
+          mkdir -p main-repo/assets/images
+          cp alpha-repo/assets_alpha/images/logo.png main-repo/assets/images/
+          cp alpha-repo/assets_alpha/images/logo_transparent.png main-repo/assets/images/
+          echo "✅ Linux icons copied"
+
+          cp alpha-repo/scripts/rename_app_alpha.sh main-repo/scripts/
+          chmod +x main-repo/scripts/rename_app_alpha.sh
+          echo "✅ Rename script copied"
+
+      # ── Detect build type ─────────────────────
+      - name: Set Build Type Environment Variable
+        shell: bash
+        run: |
+          BUILD_TYPE="${{ github.event.inputs.build_type }}"
+          if [[ "$BUILD_TYPE" == "alpha" ]]; then
+            echo "IS_ALPHA_BUILD=true" >> $GITHUB_ENV
+            echo "🔵 Alpha build — caching disabled"
+          else
+            echo "IS_ALPHA_BUILD=false" >> $GITHUB_ENV
+            echo "🟢 Stable build — caching enabled"
+          fi
+
+          EFFECTIVE_TAG="${{ needs.resolve-tag.outputs.effective_tag }}"
+          echo "EFFECTIVE_TAG=$EFFECTIVE_TAG" >> $GITHUB_ENV
+          echo "✅ Using tag: $EFFECTIVE_TAG"
+
+      # ── Toolchain ─────────────────────────────
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Rust
+        if: github.event.inputs.build_type != 'alpha'
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            main-repo/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('main-repo/**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - uses: actions/setup-java@v3
+        with:
+          distribution: "adopt"
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: ${{ github.event.inputs.build_type != 'alpha' }}
+
+      # ── Alpha rename ───────────────────────────
+      - name: Auto rename for alpha build
+        if: github.event.inputs.build_type == 'alpha'
+        shell: bash
+        run: |
+          cd main-repo
+          TAG="${EFFECTIVE_TAG}"
+
+          echo "════════════════════════════════════════════"
+          echo "  Build Type Detection"
+          echo "════════════════════════════════════════════"
+          echo "Tag: $TAG"
+
+          if [[ "$TAG" == *"-alpha" ]]; then
+            echo "🔵 Alpha build detected"
+
+            VERSION_PART=$(echo "$TAG" | sed 's/^v//')
+
+            if [[ "$VERSION_PART" == *"+"* ]]; then
+              SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
+            else
+              SEMVER=$(echo "$VERSION_PART" | cut -d'-' -f1)
+            fi
+
+            BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
+            PUBSPEC_VERSION="${SEMVER}+${BUILD_NUMBER}"
+            DISPLAY_VERSION="v${VERSION_PART}"
+
+            echo "Pubspec version: $PUBSPEC_VERSION"
+            echo "Display version: $DISPLAY_VERSION"
+
+            if [ ! -f "scripts/rename_app_alpha.sh" ]; then
+              echo "❌ Error: scripts/rename_app_alpha.sh not found"
+              exit 1
+            fi
+
+            chmod +x scripts/rename_app_alpha.sh
+            if ./scripts/rename_app_alpha.sh "$PUBSPEC_VERSION" "$DISPLAY_VERSION"; then
+              echo "✅ Alpha rename completed successfully"
+            else
+              echo "❌ Alpha rename failed"
+              exit 1
+            fi
+          else
+            echo "🟢 Stable build — skipping rename"
+          fi
+
+      # ── Configure Google Services ─────────────
+      - name: Configure Google Services for Alpha
+        if: github.event.inputs.build_type == 'alpha'
+        shell: bash
+        run: |
+          echo "🔵 Disabling Google Services for alpha"
+          cd main-repo/android
+          for f in app/build.gradle app/build.gradle.kts build.gradle build.gradle.kts settings.gradle settings.gradle.kts; do
+            if [ -f "$f" ]; then
+              sed -i -E '/google-services|com\.google\.gms/d' "$f"
+              echo "✅ Patched $f"
+            fi
+          done
+          rm -f app/google-services.json
+          echo "Remaining google-services references:"
+          grep -rn "google-services" app/build.gradle* build.gradle* settings.gradle* 2>/dev/null || echo "✅ None"
+          echo "✅ Google Services disabled"
+
+      # ── Verify alpha config ────────────────────
+      - name: Verify alpha configuration
+        if: github.event.inputs.build_type == 'alpha'
+        shell: bash
+        run: |
+          cd main-repo
+          echo "════════════════════════════════════════════"
+          echo "  Verifying Alpha Configuration"
+          echo "════════════════════════════════════════════"
+
+          ERRORS=0
+
+          check() {
+            local DESC="$1"; shift
+            if "$@" 2>/dev/null; then
+              echo "✅ $DESC"
+            else
+              echo "❌ $DESC"
+              ERRORS=$((ERRORS + 1))
+            fi
+          }
+
+          echo ""; echo "🎯 DART"
+          check "MaterialApp title" grep -q 'title: "AnymeX Alpha"' lib/main.dart
+
+          echo ""; echo "📱 ANDROID"
+          check "Package name in build.gradle"   grep -q "com.ryan.anymexalpha" android/app/build.gradle*
+          check "Package in AndroidManifest.xml" grep -q 'package="com.ryan.anymexalpha"' android/app/src/main/AndroidManifest.xml
+          check "App name in AndroidManifest.xml" grep -q 'android:label="AnymeX Alpha"' android/app/src/main/AndroidManifest.xml
+          check "Kotlin package dir exists" test -d "android/app/src/main/kotlin/com/ryan/anymexalpha"
+
+          echo ""; echo "🎯 FLUTTER"
+          TAG="${EFFECTIVE_TAG}"
+          VERSION_PART=$(echo "$TAG" | sed 's/^v//')
+          if [[ "$VERSION_PART" == *"+"* ]]; then
+            SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
+          else
+            SEMVER=$(echo "$VERSION_PART" | cut -d'-' -f1)
+          fi
+          VERSION="${SEMVER}+${GITHUB_RUN_NUMBER}"
+          check "Version in pubspec.yaml: $VERSION" grep -q "version: $VERSION" pubspec.yaml
+
+          echo ""
+          echo "════════════════════════════════════════════"
+          if [ $ERRORS -eq 0 ]; then
+            echo "✅ ALL CHECKS PASSED"
+            exit 0
+          else
+            echo "❌ FAILED: $ERRORS error(s)"
+            exit 1
+          fi
+          echo "════════════════════════════════════════════"
+
+      # ── Platform-specific caches & setups ─────
+      - name: Cache Gradle
+        if: github.event.inputs.build_type != 'alpha'
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('main-repo/**/*.gradle*', 'main-repo/**/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-gradle-
+
+      - name: Cache CMake
+        uses: actions/cache@v3
+        with:
+          path: ~/cmake
+          key: cmake-3.18.1-linux-x64
+
+      - name: Setup Android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          cd main-repo
+          if [ ! -d "$HOME/cmake/cmake-3.18.1-Linux-x86_64" ]; then
+            mkdir -p $HOME/cmake && cd $HOME/cmake
+            wget -q https://github.com/Kitware/CMake/releases/download/v3.18.1/cmake-3.18.1-Linux-x86_64.tar.gz
+            tar -xzf cmake-3.18.1-Linux-x86_64.tar.gz
+          fi
+          cd $GITHUB_WORKSPACE/main-repo
+          echo "cmake.dir=$HOME/cmake/cmake-3.18.1-Linux-x86_64" >> android/local.properties
+          mkdir -p android/app
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/anymex.jks
+          cat > android/key.properties << EOF
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=anymex.jks
+          EOF
+
+      # ── Setup .env ────────────────────────────
+      - name: Setup Environment
+        shell: bash
+        env:
+          AL_CLIENT_ID: ${{ secrets.AL_CLIENT_ID }}
+          AL_CLIENT_SECRET: ${{ secrets.AL_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          SIMKL_CLIENT_SECRET: ${{ secrets.SIMKL_CLIENT_SECRET }}
+          MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
+          MAL_CLIENT_SECRET: ${{ secrets.MAL_CLIENT_SECRET }}
+          CALLBACK_SCHEME: ${{ secrets.CALLBACK_SCHEME }}
+          GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
+          GIT_CLIENT_ID: ${{ secrets.GIT_CLIENT_ID }}
+          GIT_CLIENT_SECRET: ${{ secrets.GIT_CLIENT_SECRET }}
+          GIT_CALLBACK_SCHEME: ${{ secrets.GIT_CALLBACK_SCHEME }}
+          COMMENTS_BASE_URL: ${{ secrets.COMMENTS_BASE_URL_TEST }}
+          BOT_BASE_URL: ${{ secrets.BOT_BASE_URL }}
+          BOT_API_SECRET: ${{ secrets.BOT_API_SECRET }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          WATCHIUM_SERVER_URL: ${{ secrets.WATCHIUM_SERVER_URL }}
+          WATCHIUM_API_TOKEN: ${{ secrets.WATCHIUM_API_TOKEN }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          cd main-repo
+          cat > .env << EOF
+          AL_CLIENT_ID=$AL_CLIENT_ID
+          AL_CLIENT_SECRET=$AL_CLIENT_SECRET
+          SIMKL_CLIENT_ID=$SIMKL_CLIENT_ID
+          SIMKL_CLIENT_SECRET=$SIMKL_CLIENT_SECRET
+          MAL_CLIENT_ID=$MAL_CLIENT_ID
+          MAL_CLIENT_SECRET=$MAL_CLIENT_SECRET
+          CALLBACK_SCHEME=$CALLBACK_SCHEME
+          GOOGLE_BOOKS_API_KEY=$GOOGLE_BOOKS_API_KEY
+          GIT_CLIENT_ID=$GIT_CLIENT_ID
+          GIT_CLIENT_SECRET=$GIT_CLIENT_SECRET
+          GIT_CALLBACK_SCHEME=$GIT_CALLBACK_SCHEME
+          COMMENTS_BASE_URL=$COMMENTS_BASE_URL
+          BOT_BASE_URL=$BOT_BASE_URL
+          BOT_API_SECRET=$BOT_API_SECRET
+          SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY
+          WATCHIUM_SERVER_URL=$WATCHIUM_SERVER_URL
+          WATCHIUM_API_TOKEN=$WATCHIUM_API_TOKEN
+          TMDB_API_KEY=$TMDB_API_KEY
+          EOF
+
+      - name: Clean Flutter for Alpha Build
+        if: github.event.inputs.build_type == 'alpha'
+        run: |
+          cd main-repo
+          flutter clean
+
+      # ════════════════════════════════════════════
+      # BUILD — Android x86_64 only
+      # ════════════════════════════════════════════
+      - name: Build Android (x86_64)
+        run: |
+          cd main-repo
+          git checkout -- lib/Services/Mangayomi/Eval/JavaScript/Utils.dart 2>/dev/null || true
+          rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
+          flutter pub get
+          flutter build apk --release --target-platform android-x64
+
+      # ════════════════════════════════════════════
+      # ANDROID TV BROWSER PREVIEW (noVNC + Cloudflared)
+      # ════════════════════════════════════════════
+      - name: Enable KVM hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Xvfb, noVNC, and Cloudflared
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb x11vnc novnc websockify openssl
+          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb" -o cloudflared.deb
+          sudo dpkg -i cloudflared.deb
+          rm -f cloudflared.deb
+
+      - name: Start virtual display (Xvfb)
+        run: |
+          Xvfb :99 -screen 0 1600x900x24 &
+          sleep 2
+
+      - name: Boot Android TV & Stream to Browser
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: android-tv
+          arch: x86_64
+          profile: tv_1080p
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            APK_PATH="main-repo/build/app/outputs/flutter-apk/app-release.apk"
+            adb install -r "$APK_PATH"
+            APP_ID=$(apkanalyzer manifest application-id "$APK_PATH" 2>/dev/null || echo "com.ryan.anymexalpha")
+            adb shell am start -n "${APP_ID}/.MainActivity" || adb shell monkey -p "$APP_ID" 1 || true
+
+            VNC_PASS=$(openssl rand -hex 6)
+            mkdir -p ~/.vnc
+            x11vnc -storepasswd "$VNC_PASS" ~/.vnc/passwd >/dev/null 2>&1
+
+            x11vnc -display :99 -forever -rfbauth ~/.vnc/passwd -shared -quiet &
+            websockify --web=/usr/share/novnc/ 6080 localhost:5900 >/dev/null 2>&1 &
+
+            cloudflared tunnel --url http://localhost:6080 > tunnel.log 2>&1 &
+            TUNNEL_URL=""
+            for i in $(seq 1 20); do
+              TUNNEL_URL=$(grep -oE 'https://[-0-9a-z]+\.trycloudflare\.com' tunnel.log | head -n 1 || true)
+              [ -n "$TUNNEL_URL" ] && break
+              sleep 1
+            done
+
+            if [ -z "$TUNNEL_URL" ]; then
+              echo "❌ Failed to create Cloudflare tunnel:"
+              cat tunnel.log
+              exit 1
+            fi
+
+            echo "========================================================"
+            echo "OPEN ANDROID TV IN BROWSER:"
+            echo "${TUNNEL_URL}/vnc.html?autoconnect=true&resize=scale"
+            echo "VNC PASSWORD: ${VNC_PASS}"
+            echo "Arrow keys = D-pad | Enter = Select | Esc = Back"
+            echo "========================================================"
+
+            sleep $(( ${{ inputs.session_minutes }} * 60 ))
