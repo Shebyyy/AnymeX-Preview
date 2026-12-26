@@ -42,7 +42,7 @@ on:
         default: "20"
 
 env:
-  FLUTTER_VERSION: "3.50.0"
+  FLUTTER_VERSION: "3.50.4"
   DISPLAY: ":99"
 
 jobs:
