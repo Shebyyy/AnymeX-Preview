@@ -784,7 +784,11 @@ jobs:
             exit 1
           }
           flutter pub get
-          dart run inno_bundle:build --release 2>&1 | Select-String -Pattern "Compile aborted" -NotMatch
+          dart run inno_bundle --no-installer
+          if ($LASTEXITCODE -ne 0) {
+              Write-Error "inno_bundle failed with exit code $LASTEXITCODE"
+              exit 1
+          }
           $issFile = "build\windows\x64\installer\Release\inno-script.iss"
           if (-not (Test-Path $issFile)) {
               Write-Error "ISS file not found: $issFile"
@@ -814,7 +818,7 @@ jobs:
           }
 
           $content = Get-Content $issFile -Raw
-          $content = $content -replace '.*Icelandic\.isl.*\r?\n', ''
+          $content = $content -replace ' skipifsilent', ''
           Set-Content $issFile -Value $content -NoNewline
           Write-Host "Compiling installer with ISCC..."
           & iscc $issFile
