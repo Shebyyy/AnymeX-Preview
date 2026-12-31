@@ -9,8 +9,6 @@ on:
       build-type: { type: string, required: false, default: alpha }
       effective-tag: { type: string, required: true }
       comments-secret-name: { type: string, required: false, default: COMMENTS_BASE_URL_TEST }
-    secrets:
-      inherit
 
 jobs:
   build:
