@@ -125,20 +125,37 @@ jobs:
             PLATFORMS="$JSON"
           fi
 
-          # Map platform → runner OS
+          # Map platform → runner OS (and arch matrix entries)
           MATRIX_INCLUDES=""
-          FIRST=true
+          add_entry() {
+            local P="$1" A="$2" O="$3"
+            if [ -n "$MATRIX_INCLUDES" ]; then MATRIX_INCLUDES+=","; fi
+            MATRIX_INCLUDES+="{\"platform\":\"$P\",\"arch\":\"$A\",\"os\":\"$O\"}"
+          }
           for PLATFORM in $(echo "$PLATFORMS" | jq -r '.[]'); do
             case "$PLATFORM" in
-              android) OS="ubuntu-latest" ;;
-              linux)   OS="ubuntu-latest" ;;
-              windows) OS="windows-latest" ;;
-              macos)   OS="macos-latest" ;;
-              ios)     OS="macos-latest" ;;
-              *)       echo "Unknown platform: $PLATFORM"; continue ;;
+              android)
+                add_entry "android" "all" "ubuntu-latest"
+                ;;
+              linux)
+                add_entry "linux" "x64" "ubuntu-latest"
+                add_entry "linux" "arm64" "ubuntu-24.04-arm"
+                ;;
+              windows)
+                add_entry "windows" "x64" "windows-latest"
+                add_entry "windows" "arm64" "windows-11-arm"
+                ;;
+              macos)
+                add_entry "macos" "arm64" "macos-latest"
+                add_entry "macos" "x64" "macos-15-intel"
+                ;;
+              ios)
+                add_entry "ios" "arm64" "macos-latest"
+                ;;
+              *)
+                echo "Unknown platform: $PLATFORM"; continue
+                ;;
             esac
-            if [ "$FIRST" = true ]; then FIRST=false; else MATRIX_INCLUDES+=","; fi
-            MATRIX_INCLUDES+="{\"platform\":\"$PLATFORM\",\"os\":\"$OS\"}"
           done
 
           MATRIX="{\"include\":[$MATRIX_INCLUDES]}"
@@ -519,8 +536,13 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build cmake maven clang mpv libgtk-3-dev libblkid-dev liblzma-dev pkg-config libmpv-dev webkit2gtk-4.1 fuse rpm elfutils
-          wget -qO appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          sudo apt-get install -y -qq ninja-build cmake maven clang mpv libgtk-3-dev libblkid-dev liblzma-dev pkg-config libmpv-dev webkit2gtk-4.1 fuse rpm elfutils dpkg-dev
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            APPIMAGE_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage"
+          else
+            APPIMAGE_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          fi
+          wget -qO appimagetool "$APPIMAGE_URL"
           chmod +x appimagetool && sudo mv appimagetool /usr/local/bin/
 
       - name: Setup Windows (Install Inno)
@@ -666,18 +688,44 @@ jobs:
           rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
           flutter pub get
           flutter build linux --release
-          rm -rf AppDir && mkdir -p AppDir/usr/{bin,share/icons/hicolor/256x256/apps,lib}
-          cp -r build/linux/x64/release/bundle/* AppDir/usr/bin/
-          if [ -d "build/jni_libs" ]; then
-            cp build/jni_libs/*.so AppDir/usr/bin/lib/ 2>/dev/null || true
+
+          # Resolve version from EFFECTIVE_TAG (fallback to pubspec.yaml)
+          RAW_VER="${EFFECTIVE_TAG#v}"
+          RAW_VER="${RAW_VER%%+*}"
+          if ! echo "$RAW_VER" | grep -qE '^[0-9]'; then
+            RAW_VER=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//; s/+.*//' | tr -d '\r')
           fi
-          cp assets/images/logo.png AppDir/usr/share/icons/hicolor/256x256/apps/anymex.png
-          cp assets/images/logo.png AppDir/anymex.png
+          RPM_VER="${RAW_VER//-/_}"
+          DEB_VER="${RAW_VER//-/\~}"
+
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            FLUTTER_ARCH="arm64"
+            RPM_ARCH="aarch64"
+            DEB_ARCH="arm64"
+            SUFFIX="-arm64"
+          else
+            FLUTTER_ARCH="x64"
+            RPM_ARCH="x86_64"
+            DEB_ARCH="amd64"
+            SUFFIX=""
+          fi
+
+          BUNDLE_DIR="build/linux/${FLUTTER_ARCH}/release/bundle"
+          RELEASE_DIR="build/linux/${FLUTTER_ARCH}/release"
 
           APP_NAME="AnymeX"
           if [[ "${{ github.event.inputs.build_type }}" == "alpha" ]]; then
             APP_NAME="AnymeX Alpha"
           fi
+
+          # AppImage
+          rm -rf AppDir && mkdir -p AppDir/usr/{bin,share/icons/hicolor/256x256/apps,lib}
+          cp -r "${BUNDLE_DIR}/"* AppDir/usr/bin/
+          if [ -d "build/jni_libs" ]; then
+            cp build/jni_libs/*.so AppDir/usr/bin/lib/ 2>/dev/null || true
+          fi
+          cp assets/images/logo.png AppDir/usr/share/icons/hicolor/256x256/apps/anymex.png
+          cp assets/images/logo.png AppDir/anymex.png
 
           cat > AppDir/anymex.desktop << EOF
           [Desktop Entry]
@@ -698,21 +746,22 @@ jobs:
           EOF
           chmod +x AppDir/AppRun
 
-          /usr/local/bin/appimagetool AppDir build/linux/x64/release/AnymeX-Linux.AppImage
+          /usr/local/bin/appimagetool AppDir "${RELEASE_DIR}/AnymeX-Linux${SUFFIX}.AppImage"
 
-          mkdir -p rpm_build/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          cp -r build/linux/x64/release/bundle rpm_build/SOURCES/anymex-1.0.0
-          tar czf rpm_build/SOURCES/anymex-1.0.0.tar.gz -C rpm_build/SOURCES anymex-1.0.0
+          # RPM
+          rm -rf rpm_build && mkdir -p rpm_build/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cp -r "${BUNDLE_DIR}" "rpm_build/SOURCES/anymex-${RPM_VER}"
+          tar czf "rpm_build/SOURCES/anymex-${RPM_VER}.tar.gz" -C rpm_build/SOURCES "anymex-${RPM_VER}"
           mkdir -p rpm_build/SOURCES/usr/share/icons/hicolor/256x256/apps
           cp assets/images/logo.png rpm_build/SOURCES/usr/share/icons/hicolor/256x256/apps/anymex.png
-          cat > rpm_build/SPECS/anymex.spec << 'EOF'
+          cat > rpm_build/SPECS/anymex.spec << EOF
           Name: anymex
-          Version: 1.0.0
+          Version: ${RPM_VER}
           Release: 1%{?dist}
           Summary: AnymeX Flutter app
           License: MIT
           Source0: %{name}-%{version}.tar.gz
-          BuildArch: x86_64
+          BuildArch: ${RPM_ARCH}
           %global debug_package %{nil}
           %description
           AnymeX is a Flutter-based opensource app for tracking anime, mangas and novels.
@@ -726,7 +775,7 @@ jobs:
           cp -r %{_sourcedir}/usr/share/* %{buildroot}/usr/share/
           cat > %{buildroot}/usr/share/applications/anymex.desktop << 'EOL'
           [Desktop Entry]
-          Name=AnymeX
+          Name=${APP_NAME}
           Exec=/usr/bin/anymex %u
           Icon=anymex
           MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
@@ -739,8 +788,41 @@ jobs:
           /usr/share/icons/hicolor/256x256/apps/anymex.png
           EOF
           rpmbuild --define "_topdir $(pwd)/rpm_build" -bb rpm_build/SPECS/anymex.spec
-          mv rpm_build/RPMS/x86_64/*.rpm build/linux/x64/release/AnymeX-Linux.rpm
-          cd build/linux/x64/release/bundle && zip -qr ../AnymeX-Linux.zip ./*
+          mv "rpm_build/RPMS/${RPM_ARCH}/"*.rpm "${RELEASE_DIR}/AnymeX-Linux${SUFFIX}.rpm"
+
+          # DEB
+          rm -rf deb_build && mkdir -p deb_build/DEBIAN deb_build/opt/anymex deb_build/usr/bin deb_build/usr/share/applications deb_build/usr/share/icons/hicolor/256x256/apps
+          cp -r "${BUNDLE_DIR}/"* deb_build/opt/anymex/
+          if [ -d "build/jni_libs" ]; then
+            mkdir -p deb_build/opt/anymex/lib
+            cp build/jni_libs/*.so deb_build/opt/anymex/lib/ 2>/dev/null || true
+          fi
+          ln -s /opt/anymex/anymex deb_build/usr/bin/anymex
+          cp assets/images/logo.png deb_build/usr/share/icons/hicolor/256x256/apps/anymex.png
+          cat > deb_build/usr/share/applications/anymex.desktop << EOF
+          [Desktop Entry]
+          Name=${APP_NAME}
+          Exec=/usr/bin/anymex %u
+          Icon=anymex
+          MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
+          Type=Application
+          Categories=Utility;
+          StartupNotify=true
+          EOF
+          cat > deb_build/DEBIAN/control << EOF
+          Package: anymex
+          Version: ${DEB_VER}
+          Section: utils
+          Priority: optional
+          Architecture: ${DEB_ARCH}
+          Depends: libgtk-3-0, libmpv2 | libmpv1, libwebkit2gtk-4.1-0, libepoxy0, libsoup-3.0-0
+          Maintainer: RyanYuuki <https://github.com/RyanYuuki/AnymeX>
+          Description: AnymeX is a Flutter-based opensource app for tracking anime, mangas and novels.
+          EOF
+          dpkg-deb --build --root-owner-group deb_build "${RELEASE_DIR}/AnymeX-Linux${SUFFIX}.deb"
+
+          # ZIP
+          cd "${BUNDLE_DIR}" && zip -qr "../AnymeX-Linux${SUFFIX}.zip" ./*
 
       - name: Build Windows
         if: matrix.platform == 'windows'
@@ -752,32 +834,46 @@ jobs:
           if (Test-Path $pubGitDir) { Remove-Item -Recurse -Force $pubGitDir }
           flutter pub get
           dart run jni:setup
-          dart run inno_bundle --no-installer
-          if ($LASTEXITCODE -ne 0) {
-              Write-Error "inno_bundle failed with exit code $LASTEXITCODE"
-              exit 1
-          }
-          $issFile = "build\windows\x64\installer\Release\inno-script.iss"
-          if (-not (Test-Path $issFile)) { Write-Error "ISS file not found"; exit 1 }
+          if ("${{ matrix.arch }}" -eq "arm64") {
+            flutter build windows --release
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "Flutter Windows arm64 build failed with exit code $LASTEXITCODE"
+                exit 1
+            }
+            $releaseDir = "build/windows/arm64/runner/Release"
+            if (-not (Test-Path $releaseDir)) {
+                $releaseDir = "build/windows/x64/runner/Release"
+            }
+            cd $releaseDir
+            Compress-Archive -Path * -DestinationPath AnymeX-Windows-arm64.zip
+          } else {
+            dart run inno_bundle --no-installer
+            if ($LASTEXITCODE -ne 0) {
+                Write-Error "inno_bundle failed with exit code $LASTEXITCODE"
+                exit 1
+            }
+            $issFile = "build\windows\x64\installer\Release\inno-script.iss"
+            if (-not (Test-Path $issFile)) { Write-Error "ISS file not found"; exit 1 }
 
-          if ("${{ github.event.inputs.build_type }}" -eq "alpha") {
-            # Note: rename_app_alpha.sh already sets inno_bundle name in pubspec.yaml,
-            # so the .iss already has the correct display name.
-            # We only need to fix the exe filename reference.
+            if ("${{ github.event.inputs.build_type }}" -eq "alpha") {
+              # Note: rename_app_alpha.sh already sets inno_bundle name in pubspec.yaml,
+              # so the .iss already has the correct display name.
+              # We only need to fix the exe filename reference.
+              $content = Get-Content $issFile -Raw
+              $content = $content -replace 'AnymeX Alpha\.exe', 'anymex_alpha.exe'
+              Set-Content $issFile -Value $content -NoNewline
+            }
+
             $content = Get-Content $issFile -Raw
-            $content = $content -replace 'AnymeX Alpha\.exe', 'anymex_alpha.exe'
+            $content = $content -replace ' skipifsilent', ''
             Set-Content $issFile -Value $content -NoNewline
+
+            & iscc $issFile
+            if ($LASTEXITCODE -ne 0) { Write-Error "ISCC failed"; exit 1 }
+
+            cd build/windows/x64/runner/Release
+            Compress-Archive -Path * -DestinationPath AnymeX-Windows.zip
           }
-
-          $content = Get-Content $issFile -Raw
-          $content = $content -replace ' skipifsilent', ''
-          Set-Content $issFile -Value $content -NoNewline
-
-          & iscc $issFile
-          if ($LASTEXITCODE -ne 0) { Write-Error "ISCC failed"; exit 1 }
-
-          cd build/windows/x64/runner/Release
-          Compress-Archive -Path * -DestinationPath AnymeX-Windows.zip
 
       - name: Build macOS
         if: matrix.platform == 'macos'
@@ -807,6 +903,12 @@ jobs:
             DMG_VOL_NAME="AnymeX Alpha"
           fi
 
+          if [ "${{ matrix.arch }}" = "x64" ]; then
+            DMG_FILE="${APP_NAME}-x86_64.dmg"
+          else
+            DMG_FILE="${APP_NAME}.dmg"
+          fi
+
           mkdir -p temp_dir build/macos/Release
           cp -R "$APP_PATH" temp_dir/
           ln -s /Applications temp_dir/Applications
@@ -814,9 +916,10 @@ jobs:
           hdiutil create -volname "$DMG_VOL_NAME" \
             -srcfolder temp_dir \
             -ov -format UDZO \
-            "build/macos/Release/${APP_NAME}.dmg"
+            "build/macos/Release/${DMG_FILE}"
           rm -rf temp_dir
           echo "APP_NAME=$APP_NAME" >> $GITHUB_ENV
+          echo "DMG_FILE=$DMG_FILE" >> $GITHUB_ENV
 
       # ════════════════════════════════════════════
       # UPLOAD ARTIFACTS — all individual
@@ -853,47 +956,89 @@ jobs:
           path: main-repo/build/ios/iphoneos/AnymeX-iOS.ipa
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'linux' && matrix.arch == 'x64'
         with:
           name: AnymeX-Linux-zip
           path: main-repo/build/linux/x64/release/AnymeX-Linux.zip
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'linux' && matrix.arch == 'x64'
         with:
           name: AnymeX-Linux-AppImage
           path: main-repo/build/linux/x64/release/AnymeX-Linux.AppImage
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'linux' && matrix.arch == 'x64'
         with:
           name: AnymeX-Linux-rpm
           path: main-repo/build/linux/x64/release/AnymeX-Linux.rpm
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'windows'
+        if: matrix.platform == 'linux' && matrix.arch == 'x64'
+        with:
+          name: AnymeX-Linux-deb
+          path: main-repo/build/linux/x64/release/AnymeX-Linux.deb
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux' && matrix.arch == 'arm64'
+        with:
+          name: AnymeX-Linux-arm64-zip
+          path: main-repo/build/linux/arm64/release/AnymeX-Linux-arm64.zip
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux' && matrix.arch == 'arm64'
+        with:
+          name: AnymeX-Linux-arm64-AppImage
+          path: main-repo/build/linux/arm64/release/AnymeX-Linux-arm64.AppImage
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux' && matrix.arch == 'arm64'
+        with:
+          name: AnymeX-Linux-arm64-rpm
+          path: main-repo/build/linux/arm64/release/AnymeX-Linux-arm64.rpm
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux' && matrix.arch == 'arm64'
+        with:
+          name: AnymeX-Linux-arm64-deb
+          path: main-repo/build/linux/arm64/release/AnymeX-Linux-arm64.deb
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'windows' && matrix.arch == 'x64'
         with:
           name: AnymeX-Windows-zip
           path: main-repo/build/windows/x64/runner/Release/AnymeX-Windows.zip
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'windows'
+        if: matrix.platform == 'windows' && matrix.arch == 'x64'
         with:
           name: AnymeX-Windows-installer
           path: main-repo/build/windows/x64/installer/Release/AnymeX*-Installer.exe
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'macos'
+        if: matrix.platform == 'windows' && matrix.arch == 'arm64'
+        with:
+          name: AnymeX-Windows-arm64-zip
+          path: main-repo/build/windows/*/runner/Release/AnymeX-Windows-arm64.zip
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'macos' && matrix.arch == 'arm64'
         with:
           name: AnymeX-macOS
-          path: main-repo/build/macos/Release/${{ env.APP_NAME }}.dmg
+          path: main-repo/build/macos/Release/${{ env.DMG_FILE }}
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'macos' && matrix.arch == 'x64'
+        with:
+          name: AnymeX-macOS-x86_64
+          path: main-repo/build/macos/Release/${{ env.DMG_FILE }}
 
       # ── Notify Discord immediately on failure ─
       - name: Notify Discord on build failure
         if: failure()
         shell: bash
         run: |
-          PLATFORM="${{ matrix.platform }}"
+          PLATFORM="${{ matrix.platform }} (${{ matrix.arch }})"
           TAG="${{ needs.resolve-tag.outputs.effective_tag }}"
           BUILD_TYPE="${{ github.event.inputs.build_type }}"
           RUN_ID="${{ github.run_id }}"
@@ -1006,27 +1151,26 @@ jobs:
           echo "$JOBS" > jobs.json
           echo "Total jobs found: $(jq '.jobs | length' jobs.json)"
 
-          # Build results map: for each requested platform find the matching build job.
-          # Job names look like "build (android, ubuntu-latest)" — match on platform keyword.
+          # Build results map: for each requested platform check ALL matching build jobs.
           RESULTS="{}"
           for PLATFORM in $REQUESTED; do
-            # Find any job whose name contains the platform string and is part of the build matrix.
-            CONCLUSION=$(jq -r --arg p "$PLATFORM" '
+            CONCLUSIONS=$(jq -r --arg p "$PLATFORM" '
               .jobs[]
               | select(.name | test("build.*" + $p; "i"))
               | .conclusion
-            ' jobs.json | head -n1)
+            ' jobs.json)
 
-            case "$CONCLUSION" in
-              success)   STATUS="success" ;;
-              failure|timed_out|cancelled) STATUS="failed" ;;
-              skipped)   STATUS="skipped" ;;
-              "")        STATUS="failed" ;;   # job not found — treat as failed
-              *)         STATUS="failed" ;;
-            esac
+            if [ -z "$CONCLUSIONS" ]; then
+              STATUS="failed"
+            elif echo "$CONCLUSIONS" | grep -qE '^(failure|timed_out|cancelled)$'; then
+              STATUS="failed"
+            elif echo "$CONCLUSIONS" | grep -q '^success$'; then
+              STATUS="success"
+            else
+              STATUS="skipped"
+            fi
 
-            echo "  $PLATFORM → conclusion=$CONCLUSION → status=$STATUS"
-            # Use -c (compact) so the JSON stays on one line — required for GITHUB_OUTPUT
+            echo "  $PLATFORM → conclusions=[$(echo $CONCLUSIONS | tr '\n' ' ')] → status=$STATUS"
             RESULTS=$(echo "$RESULTS" | jq -c --arg p "$PLATFORM" --arg s "$STATUS" '. + {($p): $s}')
           done
 
@@ -1078,9 +1222,16 @@ jobs:
           echo "LINUX_ZIP=$(get_artifact "AnymeX-Linux-zip")"                 >> $GITHUB_ENV
           echo "LINUX_APPIMAGE=$(get_artifact "AnymeX-Linux-AppImage")"       >> $GITHUB_ENV
           echo "LINUX_RPM=$(get_artifact "AnymeX-Linux-rpm")"                 >> $GITHUB_ENV
+          echo "LINUX_DEB=$(get_artifact "AnymeX-Linux-deb")"                 >> $GITHUB_ENV
+          echo "LINUX_ARM64_ZIP=$(get_artifact "AnymeX-Linux-arm64-zip")"     >> $GITHUB_ENV
+          echo "LINUX_ARM64_APPIMAGE=$(get_artifact "AnymeX-Linux-arm64-AppImage")" >> $GITHUB_ENV
+          echo "LINUX_ARM64_RPM=$(get_artifact "AnymeX-Linux-arm64-rpm")"     >> $GITHUB_ENV
+          echo "LINUX_ARM64_DEB=$(get_artifact "AnymeX-Linux-arm64-deb")"     >> $GITHUB_ENV
           echo "WIN_ZIP=$(get_artifact "AnymeX-Windows-zip")"                 >> $GITHUB_ENV
           echo "WIN_INSTALLER=$(get_artifact "AnymeX-Windows-installer")"     >> $GITHUB_ENV
+          echo "WIN_ARM64_ZIP=$(get_artifact "AnymeX-Windows-arm64-zip")"     >> $GITHUB_ENV
           echo "MACOS=$(get_artifact "AnymeX-macOS")"                         >> $GITHUB_ENV
+          echo "MACOS_X64=$(get_artifact "AnymeX-macOS-x86_64")"              >> $GITHUB_ENV
 
       - name: Send Discord Notification
         run: |
@@ -1220,19 +1371,26 @@ jobs:
           [ -n "$APK_X86" ]       && ANDROID_FIELD+="$(make_line "x86_64"      "$APK_X86")\n"
 
           WINDOWS_FIELD=""
-          [ -n "$WIN_INSTALLER" ] && WINDOWS_FIELD+="$(make_line "Installer .exe" "$WIN_INSTALLER")\n"
-          [ -n "$WIN_ZIP" ]       && WINDOWS_FIELD+="$(make_line "Portable .zip"  "$WIN_ZIP")\n"
+          [ -n "$WIN_INSTALLER" ] && WINDOWS_FIELD+="$(make_line "Installer .exe (x64)" "$WIN_INSTALLER")\n"
+          [ -n "$WIN_ZIP" ]       && WINDOWS_FIELD+="$(make_line "Portable .zip (x64)"  "$WIN_ZIP")\n"
+          [ -n "$WIN_ARM64_ZIP" ] && WINDOWS_FIELD+="$(make_line "Portable .zip (arm64)" "$WIN_ARM64_ZIP")\n"
 
           LINUX_FIELD=""
-          [ -n "$LINUX_APPIMAGE" ] && LINUX_FIELD+="$(make_line "AppImage" "$LINUX_APPIMAGE")\n"
-          [ -n "$LINUX_RPM" ]      && LINUX_FIELD+="$(make_line "RPM"      "$LINUX_RPM")\n"
-          [ -n "$LINUX_ZIP" ]      && LINUX_FIELD+="$(make_line "Zip"      "$LINUX_ZIP")\n"
+          [ -n "$LINUX_APPIMAGE" ]       && LINUX_FIELD+="$(make_line "AppImage (x64)"   "$LINUX_APPIMAGE")\n"
+          [ -n "$LINUX_RPM" ]            && LINUX_FIELD+="$(make_line "RPM (x64)"        "$LINUX_RPM")\n"
+          [ -n "$LINUX_DEB" ]            && LINUX_FIELD+="$(make_line "DEB (x64)"        "$LINUX_DEB")\n"
+          [ -n "$LINUX_ZIP" ]            && LINUX_FIELD+="$(make_line "Zip (x64)"        "$LINUX_ZIP")\n"
+          [ -n "$LINUX_ARM64_APPIMAGE" ] && LINUX_FIELD+="$(make_line "AppImage (arm64)" "$LINUX_ARM64_APPIMAGE")\n"
+          [ -n "$LINUX_ARM64_RPM" ]      && LINUX_FIELD+="$(make_line "RPM (arm64)"      "$LINUX_ARM64_RPM")\n"
+          [ -n "$LINUX_ARM64_DEB" ]      && LINUX_FIELD+="$(make_line "DEB (arm64)"      "$LINUX_ARM64_DEB")\n"
+          [ -n "$LINUX_ARM64_ZIP" ]      && LINUX_FIELD+="$(make_line "Zip (arm64)"      "$LINUX_ARM64_ZIP")\n"
 
           IOS_FIELD=""
           [ -n "$IOS" ]   && IOS_FIELD+="$(make_line "IPA" "$IOS")\n"
 
           MACOS_FIELD=""
-          [ -n "$MACOS" ] && MACOS_FIELD+="$(make_line "DMG" "$MACOS")\n"
+          [ -n "$MACOS" ]     && MACOS_FIELD+="$(make_line "DMG (arm64)" "$MACOS")\n"
+          [ -n "$MACOS_X64" ] && MACOS_FIELD+="$(make_line "DMG (x64)"   "$MACOS_X64")\n"
 
           # Build fields array
           FIELDS="[]"
