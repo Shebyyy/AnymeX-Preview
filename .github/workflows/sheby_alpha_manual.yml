@@ -135,7 +135,8 @@ jobs:
           for PLATFORM in $(echo "$PLATFORMS" | jq -r '.[]'); do
             case "$PLATFORM" in
               android)
-                add_entry "android" "all" "ubuntu-latest"
+                add_entry "android" "split" "ubuntu-latest"
+                add_entry "android" "universal" "ubuntu-latest"
                 ;;
               linux)
                 add_entry "linux" "x64" "ubuntu-latest"
@@ -174,7 +175,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           path: alpha-repo
 
@@ -187,7 +188,11 @@ jobs:
           echo "════════════════════════════════════════════"
           BRANCH="${{ github.event.inputs.source_branch }}"
           BRANCH="${BRANCH:-main}"
-          git clone --branch "$BRANCH" https://github.com/Shebyyy/AnymeX.git main-repo
+          if [ -z "${{ github.event.inputs.pr_numbers }}" ]; then
+            git clone --depth 1 --branch "$BRANCH" https://github.com/Shebyyy/AnymeX.git main-repo
+          else
+            git clone --branch "$BRANCH" https://github.com/Shebyyy/AnymeX.git main-repo
+          fi
           echo "✅ Cloned Shebyyy/AnymeX (branch: $BRANCH) to main-repo/"
 
       # ── Merge PRs ────────────────────────────
@@ -309,17 +314,10 @@ jobs:
           toolchain: stable
 
       - name: Cache Rust
-        if: github.event.inputs.build_type != 'alpha'
-        uses: actions/cache@v3
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            main-repo/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('main-repo/**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          workspaces: main-repo
+          cache-on-failure: true
 
       - uses: actions/setup-java@v6
         if: matrix.platform == 'android' || matrix.platform == 'linux' || matrix.platform == 'windows' || matrix.platform == 'macos'
@@ -342,13 +340,23 @@ jobs:
         if: matrix.arch != 'arm64' || matrix.platform == 'macos' || matrix.platform == 'ios'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: ${{ github.event.inputs.build_type != 'alpha' }}
+          cache: true
+
+      - name: Cache Flutter SDK (ARM64)
+        id: flutter-arm64-cache
+        if: (matrix.platform == 'linux' || matrix.platform == 'windows') && matrix.arch == 'arm64'
+        uses: actions/cache@v4
+        with:
+          path: ~/flutter
+          key: flutter-sdk-${{ runner.os }}-arm64-${{ env.FLUTTER_VERSION }}
 
       - name: Install Flutter (ARM64 via git)
         if: (matrix.platform == 'linux' || matrix.platform == 'windows') && matrix.arch == 'arm64'
         shell: bash
         run: |
-          git clone --depth 1 --branch "${{ env.FLUTTER_VERSION }}" https://github.com/flutter/flutter.git "$HOME/flutter"
+          if [ ! -d "$HOME/flutter/bin" ]; then
+            git clone --depth 1 --branch "${{ env.FLUTTER_VERSION }}" https://github.com/flutter/flutter.git "$HOME/flutter"
+          fi
           if command -v cygpath >/dev/null 2>&1; then
             cygpath -w "$HOME/flutter/bin" >> "$GITHUB_PATH"
           else
@@ -360,6 +368,23 @@ jobs:
           else
             "$HOME/flutter/bin/flutter" precache --windows
           fi
+
+      - name: Cache Pub hosted packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache/hosted
+            ~/AppData/Local/Pub/Cache/hosted
+          key: pub-hosted-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('main-repo/pubspec.lock') }}
+          restore-keys: pub-hosted-${{ runner.os }}-${{ matrix.arch }}-
+
+      - name: Cache CocoaPods
+        if: matrix.platform == 'ios' || matrix.platform == 'macos'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('main-repo/*/Podfile.lock') }}
+          restore-keys: pods-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Fix line endings (Windows)
         if: runner.os == 'Windows'
@@ -516,8 +541,8 @@ jobs:
 
       # ── Platform-specific caches & setups ─────
       - name: Cache Gradle
-        if: matrix.platform == 'android' && github.event.inputs.build_type != 'alpha'
-        uses: actions/cache@v3
+        if: matrix.platform == 'android'
+        uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
@@ -527,7 +552,7 @@ jobs:
 
       - name: Cache CMake
         if: matrix.platform == 'android'
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: ~/cmake
           key: cmake-3.18.1-linux-x64
@@ -633,12 +658,6 @@ jobs:
           TMDB_API_KEY=$TMDB_API_KEY
           EOF
 
-      - name: Clean Flutter for Alpha Build
-        if: github.event.inputs.build_type == 'alpha'
-        run: |
-          cd main-repo
-          flutter clean
-
       # ════════════════════════════════════════════
       # BUILDS — each APK as individual artifact
       # ════════════════════════════════════════════
@@ -656,13 +675,17 @@ jobs:
           # Wipe pub git cache so flutter fetches a clean copy
           rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
           flutter pub get
-          flutter build apk --split-per-abi
-          flutter build apk --release
-          cd build/app/outputs/flutter-apk
-          mv app-armeabi-v7a-release.apk AnymeX-Android-armeabi-v7a.apk
-          mv app-arm64-v8a-release.apk   AnymeX-Android-arm64-v8a.apk
-          mv app-x86_64-release.apk      AnymeX-Android-x86_64.apk
-          mv app-release.apk             AnymeX-Android-universal.apk
+          if [ "${{ matrix.arch }}" = "universal" ]; then
+            flutter build apk --release
+            cd build/app/outputs/flutter-apk
+            mv app-release.apk AnymeX-Android-universal.apk
+          else
+            flutter build apk --split-per-abi
+            cd build/app/outputs/flutter-apk
+            mv app-armeabi-v7a-release.apk AnymeX-Android-armeabi-v7a.apk
+            mv app-arm64-v8a-release.apk   AnymeX-Android-arm64-v8a.apk
+            mv app-x86_64-release.apk      AnymeX-Android-x86_64.apk
+          fi
 
       - name: Build iOS
         if: matrix.platform == 'ios'
@@ -859,6 +882,8 @@ jobs:
           flutter pub get
           dart run jni:setup
           if ("${{ matrix.arch }}" -eq "arm64") {
+            # Workaround for flutter_qjs / quickjs missing alloca -> _alloca mapping on MSVC ARM64
+            $env:CL = "/Dalloca=_alloca $env:CL"
             flutter build windows --release
             if ($LASTEXITCODE -ne 0) {
                 Write-Error "Flutter Windows arm64 build failed with exit code $LASTEXITCODE"
@@ -950,25 +975,25 @@ jobs:
       # ════════════════════════════════════════════
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'android'
+        if: matrix.platform == 'android' && matrix.arch == 'split'
         with:
           name: AnymeX-Android-armeabi-v7a
           path: main-repo/build/app/outputs/flutter-apk/AnymeX-Android-armeabi-v7a.apk
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'android'
+        if: matrix.platform == 'android' && matrix.arch == 'split'
         with:
           name: AnymeX-Android-arm64-v8a
           path: main-repo/build/app/outputs/flutter-apk/AnymeX-Android-arm64-v8a.apk
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'android'
+        if: matrix.platform == 'android' && matrix.arch == 'split'
         with:
           name: AnymeX-Android-x86_64
           path: main-repo/build/app/outputs/flutter-apk/AnymeX-Android-x86_64.apk
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'android'
+        if: matrix.platform == 'android' && matrix.arch == 'universal'
         with:
           name: AnymeX-Android-universal
           path: main-repo/build/app/outputs/flutter-apk/AnymeX-Android-universal.apk
