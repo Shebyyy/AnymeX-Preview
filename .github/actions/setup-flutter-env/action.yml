@@ -1,9 +1,6 @@
 name: Setup Flutter, Pub Cache & Rust
 description: Single source of truth for Flutter SDK (x64 & ARM64), Pub hosted cache, and Rust cache
 inputs:
-  flutter-version:
-    description: Flutter version to install
-    required: true
   arch:
     description: Target runner architecture (x64, arm64, split, universal)
     required: false
@@ -15,10 +12,24 @@ inputs:
     description: Directory containing the cloned Flutter repo
     required: false
     default: main-repo
+  versions-file:
+    description: Path to ci-versions.env
+    required: false
+    default: assets-repo/.github/ci-versions.env
 
 runs:
   using: composite
   steps:
+    - name: Load CI versions
+      id: ver
+      shell: bash
+      run: |
+        source "${{ inputs.versions-file }}"
+        echo "flutter=$FLUTTER_VERSION" >> "$GITHUB_OUTPUT"
+        echo "zsign=$ZSIGN_VERSION" >> "$GITHUB_OUTPUT"
+        echo "FLUTTER_VERSION=$FLUTTER_VERSION" >> "$GITHUB_ENV"
+        echo "ZSIGN_VERSION=$ZSIGN_VERSION" >> "$GITHUB_ENV"
+
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
@@ -34,7 +45,7 @@ runs:
       if: inputs.arch != 'arm64' || inputs.platform == 'macos' || inputs.platform == 'ios'
       uses: subosito/flutter-action@v2
       with:
-        flutter-version: ${{ inputs.flutter-version }}
+        flutter-version: ${{ steps.ver.outputs.flutter }}
         cache: true
 
     - name: Cache Flutter SDK (ARM64)
@@ -42,14 +53,14 @@ runs:
       uses: actions/cache@v4
       with:
         path: ~/flutter
-        key: flutter-sdk-${{ runner.os }}-arm64-${{ inputs.flutter-version }}
+        key: flutter-sdk-${{ runner.os }}-arm64-${{ steps.ver.outputs.flutter }}
 
     - name: Install Flutter (ARM64 via git)
       if: (inputs.platform == 'linux' || inputs.platform == 'windows') && inputs.arch == 'arm64'
       shell: bash
       run: |
         if [ ! -d "$HOME/flutter/bin" ]; then
-          git clone --depth 1 --branch "${{ inputs.flutter-version }}" https://github.com/flutter/flutter.git "$HOME/flutter"
+          git clone --depth 1 --branch "${{ steps.ver.outputs.flutter }}" https://github.com/flutter/flutter.git "$HOME/flutter"
         fi
         if command -v cygpath >/dev/null 2>&1; then
           cygpath -w "$HOME/flutter/bin" >> "$GITHUB_PATH"

@@ -87,7 +87,6 @@ jobs:
     if: inputs.platforms == 'all' || contains(inputs.platforms, 'android')
     uses: ./.github/workflows/build-android.yml
     with:
-      flutter-version: "3.50.4"
       source-repo: Shebyyy/AnymeX
       source-branch: ${{ inputs.source_branch || 'main' }}
       pr-numbers: ${{ inputs.pr_numbers || '' }}
@@ -101,8 +100,6 @@ jobs:
     if: inputs.platforms == 'all' || contains(inputs.platforms, 'ios')
     uses: ./.github/workflows/build-ios.yml
     with:
-      flutter-version: "3.50.4"
-      zsign-version: "0.7"
       source-repo: Shebyyy/AnymeX
       source-branch: ${{ inputs.source_branch || 'main' }}
       pr-numbers: ${{ inputs.pr_numbers || '' }}
@@ -116,7 +113,6 @@ jobs:
     if: inputs.platforms == 'all' || contains(inputs.platforms, 'linux')
     uses: ./.github/workflows/build-linux.yml
     with:
-      flutter-version: "3.50.4"
       source-repo: Shebyyy/AnymeX
       source-branch: ${{ inputs.source_branch || 'main' }}
       pr-numbers: ${{ inputs.pr_numbers || '' }}
@@ -130,7 +126,6 @@ jobs:
     if: inputs.platforms == 'all' || contains(inputs.platforms, 'windows')
     uses: ./.github/workflows/build-windows.yml
     with:
-      flutter-version: "3.50.4"
       source-repo: Shebyyy/AnymeX
       source-branch: ${{ inputs.source_branch || 'main' }}
       pr-numbers: ${{ inputs.pr_numbers || '' }}
@@ -144,7 +139,6 @@ jobs:
     if: inputs.platforms == 'all' || contains(inputs.platforms, 'macos')
     uses: ./.github/workflows/build-macos.yml
     with:
-      flutter-version: "3.50.4"
       source-repo: Shebyyy/AnymeX
       source-branch: ${{ inputs.source_branch || 'main' }}
       pr-numbers: ${{ inputs.pr_numbers || '' }}

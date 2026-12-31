@@ -2,7 +2,6 @@ name: Build macOS (Universal)
 on:
   workflow_call:
     inputs:
-      flutter-version: { type: string, required: true }
       source-repo: { type: string, required: true }
       source-branch: { type: string, required: false, default: main }
       pr-numbers: { type: string, required: false, default: "" }
@@ -68,7 +67,6 @@ jobs:
 
       - uses: ./assets-repo/.github/actions/setup-flutter-env
         with:
-          flutter-version: ${{ inputs.flutter-version }}
           platform: macos
           arch: universal
           repo-dir: main-repo

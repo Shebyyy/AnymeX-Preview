@@ -1,4 +1,5 @@
 name: Build and Release AnymeX
+
 on:
   push:
     tags:
@@ -9,1091 +10,100 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: true
 
-env:
-  FLUTTER_VERSION: "3.50.4"
-  ZSIGN_VERSION: "0.7"
-
 jobs:
-  build-all-platforms:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: android
-            os: ubuntu-latest
-          - platform: linux
-            os: ubuntu-latest
-          - platform: windows
-            os: windows-latest
-          - platform: macos
-            os: macos-latest
-          - platform: ios
-            os: macos-latest
-    
-    runs-on: ${{ matrix.os }}
+  build-android:
+    uses: ./.github/workflows/build-android.yml
+    with:
+      source-repo: RyanYuuki/AnymeX
+      source-branch: main
+      pr-numbers: ""
+      build-type: ${{ contains(github.ref_name, '-beta') && 'beta' || 'stable' }}
+      effective-tag: ${{ github.ref_name }}
+      comments-secret-name: COMMENTS_BASE_URL
+    secrets: inherit
+
+  build-ios:
+    uses: ./.github/workflows/build-ios.yml
+    with:
+      source-repo: RyanYuuki/AnymeX
+      source-branch: main
+      pr-numbers: ""
+      build-type: ${{ contains(github.ref_name, '-beta') && 'beta' || 'stable' }}
+      effective-tag: ${{ github.ref_name }}
+      comments-secret-name: COMMENTS_BASE_URL
+    secrets: inherit
+
+  build-linux:
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      source-repo: RyanYuuki/AnymeX
+      source-branch: main
+      pr-numbers: ""
+      build-type: ${{ contains(github.ref_name, '-beta') && 'beta' || 'stable' }}
+      effective-tag: ${{ github.ref_name }}
+      comments-secret-name: COMMENTS_BASE_URL
+    secrets: inherit
+
+  build-windows:
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      source-repo: RyanYuuki/AnymeX
+      source-branch: main
+      pr-numbers: ""
+      build-type: ${{ contains(github.ref_name, '-beta') && 'beta' || 'stable' }}
+      effective-tag: ${{ github.ref_name }}
+      comments-secret-name: COMMENTS_BASE_URL
+    secrets: inherit
+
+  build-macos:
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      source-repo: RyanYuuki/AnymeX
+      source-branch: main
+      pr-numbers: ""
+      build-type: ${{ contains(github.ref_name, '-beta') && 'beta' || 'stable' }}
+      effective-tag: ${{ github.ref_name }}
+      comments-secret-name: COMMENTS_BASE_URL
+    secrets: inherit
 
-    steps:
-      - uses: actions/checkout@v3
-        with:
-          path: beta-repo
-      
-      - name: Clone Main Repository
-        shell: bash
-        run: |
-          echo "════════════════════════════════════════════"
-          echo "  Cloning Main Repository"
-          echo "════════════════════════════════════════════"
-          git clone --depth 1 https://github.com/RyanYuuki/AnymeX.git main-repo
-          echo "✅ Cloned RyanYuuki/AnymeX to main-repo/"
-          ls -la main-repo/
-      
-      - name: Copy Beta Assets to Main Repo
-        shell: bash
-        run: |
-          echo "════════════════════════════════════════════"
-          echo "  Copying Beta Assets"
-          echo "════════════════════════════════════════════"
-          
-          # Android icons
-          echo "📱 Copying Android icons..."
-          cp -r beta-repo/logo/android/app/src/main/res/* main-repo/android/app/src/main/res/
-          echo "✅ Android icons copied"
-          
-          # iOS icons
-          echo "🍎 Copying iOS icons..."
-          cp -r beta-repo/logo/ios/Runner/Assets.xcassets/AppIcon.appiconset/* main-repo/ios/Runner/Assets.xcassets/AppIcon.appiconset/
-          echo "✅ iOS icons copied"
-          
-          # macOS icons
-          echo "🖥️ Copying macOS icons..."
-          cp -r beta-repo/logo/macos/Runner/Assets.xcassets/AppIcon.appiconset/* main-repo/macos/Runner/Assets.xcassets/AppIcon.appiconset/
-          echo "✅ macOS icons copied"
-          
-          # Windows icons
-          echo "🪟 Copying Windows icons..."
-          cp beta-repo/logo/windows/runner/resources/app_icon.ico main-repo/windows/runner/resources/
-          cp beta-repo/logo/anymex.ico main-repo/
-          echo "✅ Windows icons copied"
-          
-          # Linux icons (assets/images/logo.png)
-          echo "🐧 Copying Linux icons..."
-          mkdir -p main-repo/assets/images
-          cp beta-repo/assets/images/logo.png main-repo/assets/images/
-          cp beta-repo/assets/images/logo_transparent.png main-repo/assets/images/
-          echo "✅ Linux icons copied"
-          
-          # Copy rename script
-          echo "📜 Copying rename script..."
-          cp beta-repo/scripts/rename_app.sh main-repo/scripts/
-          chmod +x main-repo/scripts/rename_app.sh
-          echo "✅ Rename script copied"
-          
-          echo ""
-          echo "════════════════════════════════════════════"
-          echo "✅ All beta assets copied successfully"
-          echo "════════════════════════════════════════════"
-      
-      - name: Set Build Type Environment Variable
-        shell: bash
-        run: |
-          cd main-repo
-          if [[ "${{ github.ref_name }}" == *"-beta" ]]; then
-            echo "IS_BETA_BUILD=true" >> $GITHUB_ENV
-            echo "This is a BETA build. Caching will be disabled."
-          else
-            echo "IS_BETA_BUILD=false" >> $GITHUB_ENV
-            echo "This is a STABLE build. Caching will be enabled."
-          fi
-      
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable
-      
-      - name: Cache Rust
-        if: env.IS_BETA_BUILD != 'true'
-        uses: actions/cache@v3
-        with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            main-repo/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('main-repo/**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
-      
-      - uses: actions/setup-java@v6
-        if: matrix.platform == 'android' || matrix.platform == 'linux' || matrix.platform == 'windows' || matrix.platform == 'macos'
-        with:
-          distribution: "temurin"
-          java-version: "17"
-      
-      - name: Install unzip for Flutter setup (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: choco install unzip -y --no-progress
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: ${{ env.IS_BETA_BUILD != 'true' }}
-
-      - name: Fix line endings (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          cd main-repo
-          sed -i 's/\r$//' scripts/rename_app.sh
-
-      - name: Auto rename for beta build
-        shell: bash
-        run: |
-          cd main-repo
-          TAG="${GITHUB_REF_NAME}"
-
-          echo "════════════════════════════════════════════"
-          echo "  Build Type Detection"
-          echo "════════════════════════════════════════════"
-          echo "Tag: $TAG"
-          echo ""
-
-          if [[ "$TAG" == *"-beta" ]]; then
-            echo "🔵 Beta build detected"
-            echo "────────────────────────────────────────────"
-
-            # Extract version part (remove v)
-            # v3.0.4-beta → 3.0.4-beta
-            # v3.0.4+1-beta → 3.0.4+1-beta
-            VERSION_PART=$(echo "$TAG" | sed 's/^v//')
-
-            echo "Display version: v$VERSION_PART"
-
-            # For pubspec.yaml, we need only semver (before any +)
-            # 3.0.4+1-beta → 3.0.4
-            # 3.0.4-beta → 3.0.4
-            if [[ "$VERSION_PART" == *"+"* ]]; then
-              SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
-            else
-              SEMVER=$(echo "$VERSION_PART" | cut -d'-' -f1)
-            fi
-
-            echo "Semver: $SEMVER"
-
-            # GitHub build number
-            BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
-
-            # pubspec.yaml version (valid Flutter format)
-            PUBSPEC_VERSION="${SEMVER}+${BUILD_NUMBER}"
-
-            # Display version is just tag without v (no build number)
-            DISPLAY_VERSION="v${VERSION_PART}"
-
-            echo "Pubspec version: $PUBSPEC_VERSION"
-            echo "Display version: $DISPLAY_VERSION"
-            echo ""
-
-            # Check if rename script exists
-            if [ ! -f "scripts/rename_app.sh" ]; then
-              echo "❌ Error: scripts/rename_app.sh not found"
-              echo "Expected location: scripts/rename_app.sh"
-              exit 1
-            fi
-
-            # Make script executable and run
-            chmod +x scripts/rename_app.sh
-            echo "Running rename script..."
-            echo "════════════════════════════════════════════"
-
-            if ./scripts/rename_app.sh "$PUBSPEC_VERSION" "$DISPLAY_VERSION"; then
-              echo ""
-              echo "✅ Beta rename completed successfully"
-              echo "   Package: com.ryan.anymex → com.ryan.anymexbeta"
-              echo "   App Name: AnymeX → AnymeX Beta"
-              echo "   Pubspec Version: $PUBSPEC_VERSION"
-              echo "   Display Version: $DISPLAY_VERSION"
-            else
-              echo ""
-              echo "❌ Beta rename failed"
-              exit 1
-            fi
-
-          else
-            echo "🟢 Stable build detected"
-            echo "────────────────────────────────────────────"
-            echo "Skipping rename (not a beta tag)"
-            echo ""
-            echo "Tag formats:"
-            echo "  • Beta:   v0.0.0-beta (triggers rename)"
-            echo "  • Beta with iteration:   v0.0.0+1-beta (triggers rename)"
-            echo "  • Stable: v0.0.0 (no rename)"
-          fi
-
-          echo "════════════════════════════════════════════"
-
-      - name: Configure Google Services for Beta
-        if: matrix.platform == 'android' && contains(github.ref_name, '-beta')
-        shell: bash
-        run: |
-          echo "🔵 Beta build detected - Disabling Google Services"
-          cd main-repo/android
-          for f in app/build.gradle app/build.gradle.kts build.gradle build.gradle.kts settings.gradle settings.gradle.kts; do
-            if [ -f "$f" ]; then
-              sed -i -E '/google-services|com\.google\.gms/d' "$f"
-              echo "✅ Patched $f"
-            fi
-          done
-          rm -f app/google-services.json
-          echo "Remaining google-services references:"
-          grep -rn "google-services" app/build.gradle* build.gradle* settings.gradle* 2>/dev/null || echo "✅ None"
-
-      - name: Verify beta configuration (All Platforms)
-        if: contains(github.ref_name, '-beta')
-        shell: bash
-        run: |
-          cd main-repo
-          echo "════════════════════════════════════════════"
-          echo "  Verifying Beta Configuration"
-          echo "════════════════════════════════════════════"
-
-          ERRORS=0
-
-          # ==========================================
-          # DART CODE
-          # ==========================================
-          echo ""
-          echo "🎯 DART"
-          echo "────────────────────────────────────────────"
-
-          # Check main.dart for the app title
-          if grep -q 'title: "AnymeX Beta"' lib/main.dart 2>/dev/null; then
-            echo "✅ MaterialApp title in lib/main.dart"
-          else
-            echo "❌ MaterialApp title NOT updated in lib/main.dart"
-            ERRORS=$((ERRORS + 1))
-          fi
-
-          # ==========================================
-          # ANDROID
-          # ==========================================
-          echo ""
-          echo "📱 ANDROID"
-          echo "────────────────────────────────────────────"
-
-          # Check build.gradle package name
-          if grep -q "com.ryan.anymexbeta" android/app/build.gradle* 2>/dev/null; then
-            echo "✅ Package name in build.gradle"
-          else
-            echo "❌ Package name NOT updated in build.gradle"
-            ERRORS=$((ERRORS + 1))
-          fi
-
-          # Check AndroidManifest package
-          if grep -q 'package="com.ryan.anymexbeta"' android/app/src/main/AndroidManifest.xml 2>/dev/null; then
-            echo "✅ Package in AndroidManifest.xml"
-          else
-            echo "❌ Package NOT updated in AndroidManifest.xml"
-            ERRORS=$((ERRORS + 1))
-          fi
-
-          # Check AndroidManifest app name
-          if grep -q 'android:label="AnymeX Beta"' android/app/src/main/AndroidManifest.xml 2>/dev/null; then
-            echo "✅ App name in AndroidManifest.xml"
-          else
-            echo "❌ App name NOT updated in AndroidManifest.xml"
-            ERRORS=$((ERRORS + 1))
-          fi
-
-          # Check Kotlin package directory
-          if [ -d "android/app/src/main/kotlin/com/ryan/anymexbeta" ]; then
-            echo "✅ Kotlin package directory moved"
-          else
-            echo "❌ Kotlin package directory NOT found"
-            echo "   Expected: android/app/src/main/kotlin/com/ryan/anymexbeta"
-            # Show what exists
-            if [ -d "android/app/src/main/kotlin/com/ryan/anymex" ]; then
-              echo "   Found old directory still exists: android/app/src/main/kotlin/com/ryan/anymex"
-            fi
-            ls -la android/app/src/main/kotlin/com/ryan/ 2>/dev/null || echo "   Directory structure missing"
-            ERRORS=$((ERRORS + 1))
-          fi
-
-          # Check Kotlin files package declaration
-          if [ -d "android/app/src/main/kotlin/com/ryan/anymexbeta" ]; then
-            if grep -q "package com.ryan.anymexbeta" android/app/src/main/kotlin/com/ryan/anymexbeta/*.kt 2>/dev/null; then
-              echo "✅ Kotlin files package declaration"
-            else
-              echo "❌ Kotlin package declaration NOT updated"
-              echo "   Checking file contents:"
-              head -n 1 android/app/src/main/kotlin/com/ryan/anymexbeta/*.kt 2>/dev/null || echo "   No Kotlin files found"
-              ERRORS=$((ERRORS + 1))
-            fi
-          fi
-
-          # ==========================================
-          # iOS
-          # ==========================================
-          echo ""
-          echo "🍎 iOS"
-          echo "────────────────────────────────────────────"
-
-          # Check bundle identifier in project.pbxproj
-          if grep -q "PRODUCT_BUNDLE_IDENTIFIER = com.ryan.anymexbeta" ios/Runner.xcodeproj/project.pbxproj 2>/dev/null; then
-            echo "✅ Bundle identifier in project.pbxproj"
-          else
-            echo "❌ Bundle identifier NOT updated in project.pbxproj"
-            ERRORS=$((ERRORS + 1))
-          fi
-
-          # Check Info.plist app name
-          if grep -q "<string>AnymeX Beta</string>" ios/Runner/Info.plist 2>/dev/null; then
-            echo "✅ App name in Info.plist"
-          else
-            echo "❌ App name NOT updated in Info.plist"
-            ERRORS=$((ERRORS + 1))
-          fi
-
-          # ==========================================
-          # macOS
-          # ==========================================
-          echo ""
-          echo "🖥️  macOS"
-          echo "────────────────────────────────────────────"
-
-          # Check AppInfo.xcconfig
-          if [ -f "macos/Runner/Configs/AppInfo.xcconfig" ]; then
-            if grep -q "PRODUCT_BUNDLE_IDENTIFIER = com.ryan.anymexbeta" macos/Runner/Configs/AppInfo.xcconfig 2>/dev/null; then
-              echo "✅ Bundle identifier in AppInfo.xcconfig"
-            else
-              echo "❌ Bundle identifier NOT updated in AppInfo.xcconfig"
-              ERRORS=$((ERRORS + 1))
-            fi
-
-            if grep -q "PRODUCT_NAME = anymex_beta" macos/Runner/Configs/AppInfo.xcconfig 2>/dev/null; then
-              echo "✅ Product name in AppInfo.xcconfig"
-            else
-              echo "❌ Product name NOT updated in AppInfo.xcconfig"
-              ERRORS=$((ERRORS + 1))
-            fi
-          else
-            echo "⚠️  AppInfo.xcconfig not found (skipping)"
-          fi
-
-          # Check macOS Info.plist
-          if [ -f "macos/Runner/Info.plist" ]; then
-            if grep -q "<string>AnymeX Beta</string>" macos/Runner/Info.plist 2>/dev/null; then
-              echo "✅ App name in Info.plist"
-            else
-              echo "❌ App name NOT updated in Info.plist"
-              ERRORS=$((ERRORS + 1))
-            fi
-          else
-            echo "⚠️  Info.plist not found (skipping)"
-          fi
-
-          # ==========================================
-          # Linux
-          # ==========================================
-          echo ""
-          echo "🐧 LINUX"
-          echo "────────────────────────────────────────────"
-
-          # Check my_application.cc
-          if [ -f "linux/my_application.cc" ]; then
-            if grep -q '"AnymeX Beta"' linux/my_application.cc 2>/dev/null; then
-              echo "✅ App name in my_application.cc"
-            else
-              echo "❌ App name NOT updated in my_application.cc"
-              ERRORS=$((ERRORS + 1))
-            fi
-          else
-            echo "⚠️  my_application.cc not found (skipping)"
-          fi
-
-          # Check CMakeLists.txt
-          if [ -f "linux/CMakeLists.txt" ]; then
-            if grep -q 'set(APPLICATION_ID "com.ryan.anymexbeta")' linux/CMakeLists.txt 2>/dev/null; then
-              echo "✅ Application ID in CMakeLists.txt"
-            else
-              echo "❌ Application ID NOT updated in CMakeLists.txt"
-              ERRORS=$((ERRORS + 1))
-            fi
-          else
-            echo "⚠️  CMakeLists.txt not found (skipping)"
-          fi
-
-          # ==========================================
-          # Windows
-          # ==========================================
-          echo ""
-          echo "🪟 WINDOWS"
-          echo "────────────────────────────────────────────"
-
-          # Check Runner.rc
-          if [ -f "windows/runner/Runner.rc" ]; then
-            if grep -q '"anymex_beta"' windows/runner/Runner.rc 2>/dev/null; then
-              echo "✅ Binary name in Runner.rc"
-            else
-              echo "❌ Binary name NOT updated in Runner.rc"
-              ERRORS=$((ERRORS + 1))
-            fi
-
-            if grep -q 'VALUE "ProductName", "AnymeX Beta"' windows/runner/Runner.rc 2>/dev/null; then
-              echo "✅ Product name in Runner.rc"
-            else
-              echo "❌ Product name NOT updated in Runner.rc"
-              ERRORS=$((ERRORS + 1))
-            fi
-          else
-            echo "⚠️  Runner.rc not found (skipping)"
-          fi
-
-          # Check Windows CMakeLists.txt
-          if [ -f "windows/CMakeLists.txt" ]; then
-            if grep -q 'set(BINARY_NAME "anymex_beta")' windows/CMakeLists.txt 2>/dev/null; then
-              echo "✅ Binary name in CMakeLists.txt"
-            else
-              echo "❌ Binary name NOT updated in CMakeLists.txt"
-              ERRORS=$((ERRORS + 1))
-            fi
-          else
-            echo "⚠️  CMakeLists.txt not found (skipping)"
-          fi
-
-          # ==========================================
-          # Flutter pubspec.yaml
-          # ==========================================
-          echo ""
-          echo "🎯 FLUTTER"
-          echo "────────────────────────────────────────────"
-
-          TAG="${GITHUB_REF_NAME}"
-          VERSION_PART=$(echo "$TAG" | sed 's/^v//')
-          if [[ "$VERSION_PART" == *"+"* ]]; then
-            SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
-          else
-            SEMVER=$(echo "$VERSION_PART" | cut -d'-' -f1)
-          fi
-          BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
-          VERSION="${SEMVER}+${BUILD_NUMBER}"
-
-          if grep -q "version: $VERSION" pubspec.yaml 2>/dev/null; then
-            echo "✅ Version updated in pubspec.yaml: $VERSION"
-          else
-            echo "❌ Version NOT updated in pubspec.yaml"
-            echo "   Expected: version: $VERSION"
-            echo "   Found:"
-            grep "^version:" pubspec.yaml 2>/dev/null || echo "   No version line found"
-            ERRORS=$((ERRORS + 1))
-          fi
-
-          # ==========================================
-          # Summary
-          # ==========================================
-          echo ""
-          echo "════════════════════════════════════════════"
-          if [ $ERRORS -eq 0 ]; then
-            echo "✅ ALL PLATFORMS VERIFIED SUCCESSFULLY"
-            echo "════════════════════════════════════════════"
-            exit 0
-          else
-            echo "❌ VERIFICATION FAILED: $ERRORS error(s) found"
-            echo "════════════════════════════════════════════"
-            exit 1
-          fi
-      
-      - name: Cache Gradle
-        if: matrix.platform == 'android' && env.IS_BETA_BUILD != 'true'
-        uses: actions/cache@v3
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('main-repo/**/*.gradle*', 'main-repo/**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-      
-      - name: Cache CMake
-        if: matrix.platform == 'android'
-        uses: actions/cache@v3
-        with:
-          path: ~/cmake
-          key: cmake-3.18.1-linux-x64
-      
-      - name: Setup Android
-        if: matrix.platform == 'android'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: |
-          cd main-repo
-          if [ ! -d "$HOME/cmake/cmake-3.18.1-Linux-x86_64" ]; then
-            mkdir -p $HOME/cmake && cd $HOME/cmake
-            wget -q https://github.com/Kitware/CMake/releases/download/v3.18.1/cmake-3.18.1-Linux-x86_64.tar.gz
-            tar -xzf cmake-3.18.1-Linux-x86_64.tar.gz
-          fi
-          cd $GITHUB_WORKSPACE/main-repo
-          CMAKE_DIR="$HOME/cmake/cmake-3.18.1-Linux-x86_64"
-          echo "cmake.dir=$CMAKE_DIR" >> android/local.properties
-          mkdir -p android/app
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/anymex.jks
-          cat > android/key.properties << EOF
-          storePassword=$KEYSTORE_PASSWORD
-          keyPassword=$KEYSTORE_PASSWORD
-          keyAlias=$KEY_ALIAS
-          storeFile=anymex.jks
-          EOF
-      
-      - name: Setup Linux
-        if: matrix.platform == 'linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build cmake maven clang mpv libgtk-3-dev libblkid-dev liblzma-dev pkg-config libmpv-dev webkit2gtk-4.1 fuse rpm elfutils
-          wget -qO appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-          chmod +x appimagetool && sudo mv appimagetool /usr/local/bin/
-      
-      - name: Setup Windows (Install Inno)
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: |
-          $isccPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (Test-Path $isccPath) {
-            Write-Host "Inno Setup is already installed at: $isccPath"
-            exit 0
-          }
-          Write-Host "Downloading Inno Setup installer..."
-          $url = "https://jrsoftware.org/download.php/is.exe"
-          $installer = "$env:TEMP\innosetup.exe"
-          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
-          Write-Host "Installing Inno Setup..."
-          Start-Process -FilePath $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -NoNewWindow
-          Start-Sleep -Seconds 5
-          if (Test-Path $isccPath) {
-            Write-Host "Inno Setup installed successfully at: $isccPath"
-          } else {
-            Write-Error "Inno Setup installation failed - ISCC.exe not found at expected location"
-            exit 1
-          }
-      
-      - name: Add Inno Setup to PATH
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: |
-          $innoPath = "${env:ProgramFiles(x86)}\Inno Setup 6"
-          if (Test-Path $innoPath) {
-            echo "$innoPath" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            Write-Host "Added Inno Setup to PATH: $innoPath"
-            $isccPath = Join-Path $innoPath "ISCC.exe"
-            if (Test-Path $isccPath) {
-              Write-Host "ISCC.exe found at: $isccPath"
-            } else {
-              Write-Error "ISCC.exe not found at expected location: $isccPath"
-              exit 1
-            }
-          } else {
-            Write-Error "Inno Setup directory not found at: $innoPath"
-            exit 1
-          }
-      
-      - name: Setup Environment
-        shell: bash
-        env:
-          AL_CLIENT_ID: ${{ secrets.AL_CLIENT_ID }}
-          AL_CLIENT_SECRET: ${{ secrets.AL_CLIENT_SECRET }}
-          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
-          SIMKL_CLIENT_SECRET: ${{ secrets.SIMKL_CLIENT_SECRET }}
-          MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
-          MAL_CLIENT_SECRET: ${{ secrets.MAL_CLIENT_SECRET }}
-          CALLBACK_SCHEME: ${{ secrets.CALLBACK_SCHEME }}
-          GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
-          GIT_CLIENT_ID: ${{ secrets.GIT_CLIENT_ID }}
-          GIT_CLIENT_SECRET: ${{ secrets.GIT_CLIENT_SECRET }}
-          GIT_CALLBACK_SCHEME: ${{ secrets.GIT_CALLBACK_SCHEME }}
-          COMMENTS_BASE_URL:  ${{ secrets.COMMENTS_BASE_URL }}
-          BOT_BASE_URL: ${{ secrets.BOT_BASE_URL }}
-          BOT_API_SECRET: ${{ secrets.BOT_API_SECRET }}
-          WATCHIUM_SERVER_URL: ${{ secrets.WATCHIUM_SERVER_URL }}
-          WATCHIUM_API_TOKEN: ${{ secrets.WATCHIUM_API_TOKEN }}
-          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: |
-          cd main-repo
-          cat > .env << EOF
-          AL_CLIENT_ID=$AL_CLIENT_ID
-          AL_CLIENT_SECRET=$AL_CLIENT_SECRET
-          SIMKL_CLIENT_ID=$SIMKL_CLIENT_ID
-          SIMKL_CLIENT_SECRET=$SIMKL_CLIENT_SECRET
-          MAL_CLIENT_ID=$MAL_CLIENT_ID
-          MAL_CLIENT_SECRET=$MAL_CLIENT_SECRET
-          CALLBACK_SCHEME=$CALLBACK_SCHEME
-          GOOGLE_BOOKS_API_KEY=$GOOGLE_BOOKS_API_KEY
-          GIT_CLIENT_ID=$GIT_CLIENT_ID
-          GIT_CLIENT_SECRET=$GIT_CLIENT_SECRET
-          GIT_CALLBACK_SCHEME=$GIT_CALLBACK_SCHEME
-          COMMENTS_BASE_URL=$COMMENTS_BASE_URL
-          BOT_BASE_URL=$BOT_BASE_URL
-          BOT_API_SECRET=$BOT_API_SECRET
-          WATCHIUM_SERVER_URL=$WATCHIUM_SERVER_URL
-          WATCHIUM_API_TOKEN=$WATCHIUM_API_TOKEN
-          TMDB_API_KEY=$TMDB_API_KEY
-          EOF
-          
-      - name: Clean Flutter for Beta Build
-        if: env.IS_BETA_BUILD == 'true'
-        run: |
-          cd main-repo
-          flutter clean
-      
-      - name: Build Android
-        if: matrix.platform == 'android'
-        run: |
-          cd main-repo
-          flutter pub get
-          flutter build apk --split-per-abi
-          flutter build apk --release
-          cd build/app/outputs/flutter-apk
-          mv app-armeabi-v7a-release.apk AnymeX-Android-armeabi-v7a.apk
-          mv app-arm64-v8a-release.apk AnymeX-Android-arm64-v8a.apk
-          mv app-x86_64-release.apk AnymeX-Android-x86_64.apk
-          mv app-release.apk AnymeX-Android-universal.apk
-      
-      - name: Build iOS
-        if: matrix.platform == 'ios'
-        env:
-          P12_BASE64: ${{ secrets.P12_CERTIFICATE }}
-          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE }}
-          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
-        run: |
-          cd main-repo
-          flutter pub get
-          flutter build ios --release --no-codesign
-          mkdir -p build/ios/iphoneos/Payload
-          ln -s ../Runner.app build/ios/iphoneos/Payload/Runner.app
-          if [ -n "$P12_BASE64" ] && [ -n "$PROVISIONING_PROFILE_BASE64" ] && [ -n "$P12_PASSWORD" ]; then
-            echo "$P12_BASE64" | base64 --decode > certificate.p12
-            echo "$PROVISIONING_PROFILE_BASE64" | base64 --decode > profile.mobileprovision
-            curl -sL -o zsign.zip "https://github.com/zhlynn/zsign/releases/download/v${{ env.ZSIGN_VERSION }}/zsign-v${{ env.ZSIGN_VERSION }}-macos-x64.zip"
-            unzip -q zsign.zip
-            chmod +x zsign || chmod +x zsign-*
-            if [ -f "./zsign" ]; then
-              ZSIGN_EXEC="./zsign"
-            else
-              ZSIGN_EXEC=$(ls zsign* 2>/dev/null | head -n 1)
-            fi
-            $ZSIGN_EXEC -f -k ./certificate.p12 -p "$P12_PASSWORD" -m ./profile.mobileprovision ./build/ios/iphoneos/Payload/Runner.app
-          else
-            echo "⚠️ No signing secrets provided — building unsigned .ipa"
-          fi
-          cd build/ios/iphoneos
-          zip -qr ./AnymeX-iOS-${{ github.ref_name }}.ipa Payload
-      
-      - name: Build Linux
-        if: matrix.platform == 'linux'
-        run: |
-          cd main-repo
-          flutter pub get
-          flutter build linux --release
-          rm -rf AppDir && mkdir -p AppDir/usr/{bin,share/icons/hicolor/256x256/apps,lib}
-          cp -r build/linux/x64/release/bundle/* AppDir/usr/bin/
-          
-          cp assets/images/logo.png AppDir/usr/share/icons/hicolor/256x256/apps/anymex.png
-          cp assets/images/logo.png AppDir/anymex.png
-          
-          # Set the app name for the .desktop file
-          APP_NAME="AnymeX"
-          if [[ "${{ github.ref_name }}" == *"-beta" ]]; then
-            APP_NAME="AnymeX Beta"
-          fi
-          
-          cat > AppDir/anymex.desktop << EOF
-          [Desktop Entry]
-          Name=${APP_NAME}
-          Exec=usr/bin/anymex %u
-          Icon=anymex
-          MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
-          Type=Application
-          Categories=Utility;
-          EOF
-          cat > AppDir/AppRun << 'EOF'
-          #!/bin/sh
-          SELF=$(readlink -f "$0")
-          HERE=${SELF%/*}
-          export PATH="${HERE}/usr/bin/:${PATH}"
-          export LD_LIBRARY_PATH="${HERE}/usr/bin/lib/:${HERE}/usr/lib/:${LD_LIBRARY_PATH}"
-          exec "${HERE}/usr/bin/anymex" "$@"
-          EOF
-          chmod +x AppDir/AppRun
-          
-          # Explicitly set the output filename for appimagetool
-          /usr/local/bin/appimagetool AppDir build/linux/x64/release/AnymeX-Linux.AppImage
-          
-          mkdir -p rpm_build/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          cp -r build/linux/x64/release/bundle rpm_build/SOURCES/anymex-1.0.0
-          tar czf rpm_build/SOURCES/anymex-1.0.0.tar.gz -C rpm_build/SOURCES anymex-1.0.0
-          mkdir -p rpm_build/SOURCES/usr/share/icons/hicolor/256x256/apps
-          cp assets/images/logo.png rpm_build/SOURCES/usr/share/icons/hicolor/256x256/apps/anymex.png
-          cat > rpm_build/SPECS/anymex.spec << 'EOF'
-          Name: anymex
-          Version: 1.0.0
-          Release: 1%{?dist}
-          Summary: AnymeX is a Flutter-based opensource app for tracking anime, mangas and novels
-          License: MIT
-          Source0: %{name}-%{version}.tar.gz
-          BuildArch: x86_64
-          %global debug_package %{nil}
-          %description
-          AnymeX is a Flutter-based opensource app for tracking anime, mangas and novels.
-          %prep
-          %setup -q
-          %install
-          mkdir -p %{buildroot}/usr/bin
-          mkdir -p %{buildroot}/usr/share/applications
-          mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
-          cp -r * %{buildroot}/usr/bin/
-          cp -r %{_sourcedir}/usr/share/* %{buildroot}/usr/share/
-          cat > %{buildroot}/usr/share/applications/anymex.desktop << 'EOL'
-          [Desktop Entry]
-          Name=AnymeX
-          Exec=/usr/bin/anymex %u
-          Icon=anymex
-          MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
-          Type=Application
-          Categories=Utility;
-          EOL
-          %files
-          /usr/bin/*
-          /usr/share/applications/anymex.desktop
-          /usr/share/icons/hicolor/256x256/apps/anymex.png
-          EOF
-          rpmbuild --define "_topdir $(pwd)/rpm_build" -bb rpm_build/SPECS/anymex.spec
-          mv rpm_build/RPMS/x86_64/*.rpm build/linux/x64/release/AnymeX-Linux.rpm
-          cd build/linux/x64/release/bundle && zip -qr ../AnymeX-Linux.zip ./*
-      
-      - name: Build Windows
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: |
-          cd main-repo
-          # Verify Inno Setup is accessible
-          $isccCommand = Get-Command iscc -ErrorAction SilentlyContinue
-          if ($isccCommand) {
-            Write-Host "ISCC.exe found in PATH: $($isccCommand.Source)"
-          } else {
-            Write-Error "ISCC.exe not found in PATH"
-            exit 1
-          }
-          flutter pub get
-          dart run inno_bundle --no-installer
-          if ($LASTEXITCODE -ne 0) {
-              Write-Error "inno_bundle failed with exit code $LASTEXITCODE"
-              exit 1
-          }
-          $issFile = "build\windows\x64\installer\Release\inno-script.iss"
-          if (-not (Test-Path $issFile)) {
-              Write-Error "ISS file not found: $issFile"
-              exit 1
-          }
-          
-          # Fix Inno Setup script for beta builds
-          # Note: rename_app.sh already sets inno_bundle name in pubspec.yaml,
-          # so the .iss already has the correct display name (AnymeX Beta).
-          # We only need to fix the exe filename reference since inno_bundle uses
-          # the display name for the exe but CMake outputs anymex_beta.exe.
-          if ("${{ github.ref_name }}" -like "*-beta") {
-            Write-Host "Fixing installer for beta build..."
-            $content = Get-Content $issFile -Raw
-            # inno_bundle 0.7.4's [Icons]/[Run]/UninstallDisplayIcon entries
-            # unconditionally reference config.exeName ("$name.exe" -> the
-            # inno_bundle display name + .exe, e.g. "AnymeX Beta.exe"). It only
-            # gets rewritten to the real compiled binary name if the on-disk
-            # file is literally named "$pubspecName.exe" ("anymex.exe") - but
-            # rename_app.sh overrides CMake's BINARY_NAME to "anymex_beta", so
-            # that match never happens and the shortcuts point at a file that
-            # was never created. The [Files] Source: line already references
-            # the real absolute path to the real binary - do not touch it.
-            $content = $content -replace 'AnymeX Beta\.exe', 'anymex_beta.exe'
-            Set-Content $issFile -Value $content -NoNewline
-            Write-Host "Updated Inno Setup script for beta build"
-          }
-
-          $content = Get-Content $issFile -Raw
-          $content = $content -replace ' skipifsilent', ''
-          Set-Content $issFile -Value $content -NoNewline
-          Write-Host "Compiling installer with ISCC..."
-          & iscc $issFile
-          if ($LASTEXITCODE -ne 0) {
-              Write-Error "Inno Setup compilation failed with exit code $LASTEXITCODE"
-              exit 1
-          }
-          Write-Host "Installer compiled successfully"
-          cd build/windows/x64/runner/Release
-          Compress-Archive -Path * -DestinationPath AnymeX-Windows.zip
-      
-      - name: Build macOS
-        if: matrix.platform == 'macos'
-        run: |
-          cd main-repo
-          if ! command -v mvn &> /dev/null; then
-            brew install maven
-          fi
-          flutter pub get
-          flutter build macos --release
-
-          echo "🔍 Searching for built .app..."
-
-          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
-
-          if [ -z "$APP_PATH" ]; then
-            echo "❌ Error: No .app found!"
-            ls -R build/macos/Build/Products/Release
-            exit 1
-          fi
-
-          echo "✅ Found app: $APP_PATH"
-
-          # Prepare DMG structure
-          mkdir -p temp_dir build/macos/Release
-          cp -R "$APP_PATH" temp_dir/
-
-          # Applications shortcut (required for macOS DMGs)
-          ln -s /Applications temp_dir/Applications
-
-          # Extract the .app folder name to dynamically name the DMG
-          APP_NAME=$(basename "$APP_PATH" .app)
-          
-          # Set DMG volume name for beta builds
-          DMG_VOL_NAME="$APP_NAME"
-          if [[ "${{ github.ref_name }}" == *"-beta" ]]; then
-            DMG_VOL_NAME="AnymeX Beta"
-          fi
-
-          echo "📦 Creating DMG: ${APP_NAME}.dmg with volume name: ${DMG_VOL_NAME}"
-
-          hdiutil create -volname "$DMG_VOL_NAME" \
-            -srcfolder temp_dir \
-            -ov -format UDZO \
-            "build/macos/Release/${APP_NAME}.dmg"
-
-          rm -rf temp_dir
-
-          echo "APP_NAME=$APP_NAME" >> $GITHUB_ENV
-      
-      - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'android'
-        with:
-          name: android-all
-          path: main-repo/build/app/outputs/flutter-apk/AnymeX-Android-*.apk
-      
-      - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'ios'
-        with:
-          name: ios
-          path: main-repo/build/ios/iphoneos/*.ipa
-      
-      - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'linux'
-        with:
-          name: linux
-          path: |
-            main-repo/build/linux/x64/release/AnymeX-Linux.zip
-            main-repo/build/linux/x64/release/AnymeX-Linux.AppImage
-            main-repo/build/linux/x64/release/AnymeX-Linux.rpm
-      
-      - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'windows'
-        with:
-          name: windows
-          path: |
-            main-repo/build/windows/x64/runner/Release/AnymeX-Windows.zip
-            main-repo/build/windows/x64/installer/Release/AnymeX*-Installer.exe
-      
-      - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'macos'
-        with:
-          name: macos
-          path: main-repo/build/macos/Release/${{ env.APP_NAME }}.dmg
-
-      # ── Notify Discord immediately on build failure ──
-      - name: Notify Discord on build failure
-        if: failure()
-        shell: bash
-        run: |
-          PLATFORM="${{ matrix.platform }}"
-          TAG="${GITHUB_REF_NAME}"
-          RUN_ID="${GITHUB_RUN_ID}"
-          RUN_NUMBER="${GITHUB_RUN_NUMBER}"
-          REPO="${GITHUB_REPOSITORY}"
-          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
-
-          case "$PLATFORM" in
-            android) PLAT_EMOJI="📱" ;;
-            ios)     PLAT_EMOJI="🍎" ;;
-            linux)   PLAT_EMOJI="🐧" ;;
-            windows) PLAT_EMOJI="🪟" ;;
-            macos)   PLAT_EMOJI="🖥️" ;;
-            *)       PLAT_EMOJI="🔨" ;;
-          esac
-
-          PLAT_UPPER=$(echo "$PLATFORM" | tr '[:lower:]' '[:upper:]')
-
-          jq -n \
-            --arg title "🚀 Release Build: ${TAG}" \
-            --arg emoji "$PLAT_EMOJI" \
-            --arg plat "$PLAT_UPPER" \
-            --arg run_num "$RUN_NUMBER" \
-            --arg url "$ACTION_URL" \
-            --arg footer "Other platforms may still be running" \
-            --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
-            '{
-              "embeds": [{
-                "title": $title,
-                "description": ("❌ **" + $emoji + " " + $plat + " build failed**\n\n⚙️ Build #" + $run_num + " | Release\n\n[🔗 View Run & Logs](" + $url + ")"),
-                "color": 15158332,
-                "footer": { "text": $footer },
-                "timestamp": $ts
-              }]
-            }' > /tmp/discord_payload.json
-
-          curl -s -X POST "${{ secrets.DISCORD_WEBHOOK_BUILDS }}" \
-            -H "Content-Type: application/json" \
-            -d @/tmp/discord_payload.json
-          echo "Discord failure notification sent for $PLATFORM"
-
-      # ── Notify Discord on build success ──
-      - name: Notify Discord on build success
-        if: success()
-        shell: bash
-        run: |
-          PLATFORM="${{ matrix.platform }}"
-          TAG="${GITHUB_REF_NAME}"
-          RUN_ID="${GITHUB_RUN_ID}"
-          RUN_NUMBER="${GITHUB_RUN_NUMBER}"
-          REPO="${GITHUB_REPOSITORY}"
-          ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
-
-          case "$PLATFORM" in
-            android) PLAT_EMOJI="📱" ;;
-            ios)     PLAT_EMOJI="🍎" ;;
-            linux)   PLAT_EMOJI="🐧" ;;
-            windows) PLAT_EMOJI="🪟" ;;
-            macos)   PLAT_EMOJI="🖥️" ;;
-            *)       PLAT_EMOJI="🔨" ;;
-          esac
-
-          PLAT_UPPER=$(echo "$PLATFORM" | tr '[:lower:]' '[:upper:]')
-
-          jq -n \
-            --arg title "🚀 Release Build: ${TAG}" \
-            --arg emoji "$PLAT_EMOJI" \
-            --arg plat "$PLAT_UPPER" \
-            --arg run_num "$RUN_NUMBER" \
-            --arg url "$ACTION_URL" \
-            --arg footer "Other platforms may still be running" \
-            --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
-            '{
-              "embeds": [{
-                "title": $title,
-                "description": ("✅ **" + $emoji + " " + $plat + " build completed successfully**\n\n⚙️ Build #" + $run_num + " | Release\n\n[🔗 View Run](" + $url + ")"),
-                "color": 3066993,
-                "footer": { "text": $footer },
-                "timestamp": $ts
-              }]
-            }' > /tmp/discord_payload.json
-
-          curl -s -X POST "${{ secrets.DISCORD_WEBHOOK_BUILDS }}" \
-            -H "Content-Type: application/json" \
-            -d @/tmp/discord_payload.json
-          echo "Discord success notification sent for $PLATFORM"
-
-  # ─────────────────────────────────────────────
-  # Collect per-platform build results
-  # ─────────────────────────────────────────────
-  collect-results:
-    needs: [build-all-platforms]
-    runs-on: ubuntu-latest
-    if: always() && !cancelled()
-    outputs:
-      results_json: ${{ steps.collect.outputs.results_json }}
-    steps:
-      - name: Collect build job results
-        id: collect
-        run: |
-          REQUESTED="android linux windows macos ios"
-
-          # Query the jobs API for actual job conclusions
-          JOBS=$(curl -s \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100")
-
-          echo "$JOBS" > jobs.json
-          echo "Total jobs found: $(jq '.jobs | length' jobs.json)"
-
-          RESULTS="{}"
-          for PLATFORM in $REQUESTED; do
-            CONCLUSION=$(jq -r --arg p "$PLATFORM" '
-              .jobs[]
-              | select(.name | test("build-all-platforms.*" + $p; "i"))
-              | .conclusion
-            ' jobs.json | head -n1)
-
-            case "$CONCLUSION" in
-              success)   STATUS="success" ;;
-              failure|timed_out|cancelled) STATUS="failed" ;;
-              skipped)   STATUS="skipped" ;;
-              "")        STATUS="failed" ;;
-              *)         STATUS="failed" ;;
-            esac
-
-            echo "  $PLATFORM → conclusion=$CONCLUSION → status=$STATUS"
-            RESULTS=$(echo "$RESULTS" | jq -c --arg p "$PLATFORM" --arg s "$STATUS" '. + {($p): $s}')
-          done
-
-          echo "Build results: $RESULTS"
-          echo "results_json=$RESULTS" >> $GITHUB_OUTPUT
-
-  # ─────────────────────────────────────────────
-  # Final Discord summary after all builds
-  # ─────────────────────────────────────────────
   notify-summary:
-    needs: [build-all-platforms, collect-results]
+    needs: [build-android, build-ios, build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     if: always() && !cancelled()
     steps:
       - name: Fetch Artifact Info
-        id: fetch-artifacts
         run: |
-          echo "Fetching artifacts for run ${{ github.run_id }}..."
-
           ARTIFACTS=$(curl -s \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts")
-
           echo "$ARTIFACTS" > artifacts.json
-
           get_artifact() {
             local NAME="$1"
             local ID=$(jq -r --arg name "$NAME" '.artifacts[] | select(.name == $name) | .id' artifacts.json)
             local SIZE=$(jq -r --arg name "$NAME" '.artifacts[] | select(.name == $name) | .size_in_bytes' artifacts.json)
             if [ -n "$ID" ] && [ "$ID" != "null" ]; then
-              SIZE_HR=$(awk -v size="$SIZE" 'BEGIN{
-                split("B KB MB GB", unit);
-                for (i=1; size>=1024 && i<4; i++) size/=1024;
-                printf "%.1f %s", size, unit[i]
-              }')
+              SIZE_HR=$(awk -v size="$SIZE" 'BEGIN{ split("B KB MB GB", unit); for (i=1; size>=1024 && i<4; i++) size/=1024; printf "%.1f %s", size, unit[i] }')
               echo "https://yes.nightly-gutter.workers.dev/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
-            else
-              echo ""
-            fi
+            else echo ""; fi
           }
-
-          echo "APK_ARM64=$(get_artifact "android-all")" >> $GITHUB_ENV
-          echo "IOS=$(get_artifact "ios")" >> $GITHUB_ENV
-          echo "LINUX=$(get_artifact "linux")" >> $GITHUB_ENV
-          echo "WINDOWS=$(get_artifact "windows")" >> $GITHUB_ENV
-          echo "MACOS=$(get_artifact "macos")" >> $GITHUB_ENV
+          echo "APK_ARM64=$(get_artifact "AnymeX-Android-arm64-v8a")"               >> $GITHUB_ENV
+          echo "APK_ARMEABI=$(get_artifact "AnymeX-Android-armeabi-v7a")"           >> $GITHUB_ENV
+          echo "APK_UNIVERSAL=$(get_artifact "AnymeX-Android-universal")"           >> $GITHUB_ENV
+          echo "APK_X86=$(get_artifact "AnymeX-Android-x86_64")"                    >> $GITHUB_ENV
+          echo "IOS=$(get_artifact "AnymeX-iOS")"                                   >> $GITHUB_ENV
+          echo "LINUX_ZIP=$(get_artifact "AnymeX-Linux-zip")"                       >> $GITHUB_ENV
+          echo "LINUX_APPIMAGE=$(get_artifact "AnymeX-Linux-AppImage")"             >> $GITHUB_ENV
+          echo "LINUX_RPM=$(get_artifact "AnymeX-Linux-rpm")"                       >> $GITHUB_ENV
+          echo "LINUX_DEB=$(get_artifact "AnymeX-Linux-deb")"                       >> $GITHUB_ENV
+          echo "LINUX_ARM64_ZIP=$(get_artifact "AnymeX-Linux-arm64-zip")"           >> $GITHUB_ENV
+          echo "LINUX_ARM64_APPIMAGE=$(get_artifact "AnymeX-Linux-arm64-AppImage")" >> $GITHUB_ENV
+          echo "LINUX_ARM64_RPM=$(get_artifact "AnymeX-Linux-arm64-rpm")"           >> $GITHUB_ENV
+          echo "LINUX_ARM64_DEB=$(get_artifact "AnymeX-Linux-arm64-deb")"           >> $GITHUB_ENV
+          echo "WIN_ZIP=$(get_artifact "AnymeX-Windows-zip")"                       >> $GITHUB_ENV
+          echo "WIN_INSTALLER=$(get_artifact "AnymeX-Windows-installer")"           >> $GITHUB_ENV
+          echo "WIN_ARM64_ZIP=$(get_artifact "AnymeX-Windows-arm64-zip")"           >> $GITHUB_ENV
+          echo "MACOS=$(get_artifact "AnymeX-macOS")"                               >> $GITHUB_ENV
 
       - name: Send Discord Summary Notification
         run: |
@@ -1103,142 +113,44 @@ jobs:
           REPO="${GITHUB_REPOSITORY}"
           ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
           ARTIFACTS_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
-
-          # Load per-platform results
-          RESULTS='${{ needs.collect-results.outputs.results_json }}'
-
-          get_status() {
-            echo "$RESULTS" | jq -r --arg p "$1" '.[$p] // "skipped"'
-          }
-
-          # Determine overall status
-          ALL_SUCCESS=true
-          ANY_FAILED=false
-
-          for P in android linux windows macos ios; do
-            S=$(get_status "$P")
-            [ "$S" != "success" ] && ALL_SUCCESS=false
-            [ "$S" = "failed"  ] && ANY_FAILED=true
-          done
-
-          if [ "$ALL_SUCCESS" = true ]; then
-            OVERALL_EMOJI="✅"
-            OVERALL_LABEL="All builds passed"
-            COLOR=3066993   # green
-          elif [ "$ANY_FAILED" = true ]; then
-            SOME_PASSED=false
-            for P in android linux windows macos ios; do
-              [ "$(get_status "$P")" = "success" ] && SOME_PASSED=true
-            done
-            if [ "$SOME_PASSED" = true ]; then
-              OVERALL_EMOJI="⚠️"
-              OVERALL_LABEL="Some builds failed"
-              COLOR=16776960  # yellow
-            else
-              OVERALL_EMOJI="❌"
-              OVERALL_LABEL="All builds failed"
-              COLOR=15158332  # red
-            fi
-          else
-            OVERALL_EMOJI="❌"
-            OVERALL_LABEL="Build failed"
-            COLOR=15158332
-          fi
-
-          # Build status summary lines
-          STATUS_LINES=""
-          platform_status_line() {
-            local PLATFORM="$1"
-            local EMOJI_ICON="$2"
-            local S=$(get_status "$PLATFORM")
-            case "$S" in
-              success) STATUS_LINES+="${EMOJI_ICON} **$(echo "$PLATFORM" | tr '[:lower:]' '[:upper:]')** ✅\n" ;;
-              failed)  STATUS_LINES+="${EMOJI_ICON} **$(echo "$PLATFORM" | tr '[:lower:]' '[:upper:]')** ❌ Failed\n" ;;
+          ALL_SUCCESS=true; ANY_FAILED=false; SOME_PASSED=false; STATUS_LINES=""
+          check_plat() {
+            case "$3" in
+              success) STATUS_LINES+="$2 **$1** ✅\n"; SOME_PASSED=true ;;
+              failure|cancelled) STATUS_LINES+="$2 **$1** ❌ Failed\n"; ALL_SUCCESS=false; ANY_FAILED=true ;;
             esac
           }
-
-          platform_status_line android "📱"
-          platform_status_line ios     "🍎"
-          platform_status_line linux   "🐧"
-          platform_status_line windows "🪟"
-          platform_status_line macos   "🖥️"
-
-          STATUS_VALUE="$(echo -e "$STATUS_LINES" | sed '/^$/d')"
-
-          # Build artifact field content
-          make_line() {
-            local LABEL="$1"
-            local VALUE="$2"
-            if [ -n "$VALUE" ]; then
-              local URL=$(echo "$VALUE" | cut -d'|' -f1)
-              local SIZE=$(echo "$VALUE" | cut -d'|' -f2)
-              echo "**${LABEL}** | [Download](${URL}) | ${SIZE}"
-            fi
-          }
-
+          check_plat "ANDROID" "📱" "${{ needs.build-android.result }}"
+          check_plat "IOS"     "🍎" "${{ needs.build-ios.result }}"
+          check_plat "LINUX"   "🐧" "${{ needs.build-linux.result }}"
+          check_plat "WINDOWS" "🪟" "${{ needs.build-windows.result }}"
+          check_plat "MACOS"   "🖥️" "${{ needs.build-macos.result }}"
+          if [ "$ALL_SUCCESS" = true ] && [ "$SOME_PASSED" = true ]; then OVERALL_EMOJI="✅"; OVERALL_LABEL="All builds passed"; COLOR=3066993
+          elif [ "$ANY_FAILED" = true ] && [ "$SOME_PASSED" = true ]; then OVERALL_EMOJI="⚠️"; OVERALL_LABEL="Some builds failed"; COLOR=16776960
+          else OVERALL_EMOJI="❌"; OVERALL_LABEL="All builds failed"; COLOR=15158332; fi
+          make_line() { [ -n "$2" ] && echo "**$1** | [Download]($(echo "$2" | cut -d'|' -f1)) | $(echo "$2" | cut -d'|' -f2)"; }
+          ANDROID_FIELD=""; [ -n "$APK_ARM64" ] && ANDROID_FIELD+="$(make_line "arm64-v8a" "$APK_ARM64")\n"; [ -n "$APK_ARMEABI" ] && ANDROID_FIELD+="$(make_line "armeabi-v7a" "$APK_ARMEABI")\n"; [ -n "$APK_UNIVERSAL" ] && ANDROID_FIELD+="$(make_line "universal" "$APK_UNIVERSAL")\n"; [ -n "$APK_X86" ] && ANDROID_FIELD+="$(make_line "x86_64" "$APK_X86")\n"
+          WINDOWS_FIELD=""; [ -n "$WIN_INSTALLER" ] && WINDOWS_FIELD+="$(make_line "Installer .exe (x64)" "$WIN_INSTALLER")\n"; [ -n "$WIN_ZIP" ] && WINDOWS_FIELD+="$(make_line "Portable .zip (x64)" "$WIN_ZIP")\n"; [ -n "$WIN_ARM64_ZIP" ] && WINDOWS_FIELD+="$(make_line "Portable .zip (arm64)" "$WIN_ARM64_ZIP")\n"
+          LINUX_FIELD=""; [ -n "$LINUX_APPIMAGE" ] && LINUX_FIELD+="$(make_line "AppImage (x64)" "$LINUX_APPIMAGE")\n"; [ -n "$LINUX_RPM" ] && LINUX_FIELD+="$(make_line "RPM (x64)" "$LINUX_RPM")\n"; [ -n "$LINUX_DEB" ] && LINUX_FIELD+="$(make_line "DEB (x64)" "$LINUX_DEB")\n"; [ -n "$LINUX_ZIP" ] && LINUX_FIELD+="$(make_line "Zip (x64)" "$LINUX_ZIP")\n"; [ -n "$LINUX_ARM64_APPIMAGE" ] && LINUX_FIELD+="$(make_line "AppImage (arm64)" "$LINUX_ARM64_APPIMAGE")\n"; [ -n "$LINUX_ARM64_RPM" ] && LINUX_FIELD+="$(make_line "RPM (arm64)" "$LINUX_ARM64_RPM")\n"; [ -n "$LINUX_ARM64_DEB" ] && LINUX_FIELD+="$(make_line "DEB (arm64)" "$LINUX_ARM64_DEB")\n"; [ -n "$LINUX_ARM64_ZIP" ] && LINUX_FIELD+="$(make_line "Zip (arm64)" "$LINUX_ARM64_ZIP")\n"
+          IOS_FIELD=""; [ -n "$IOS" ] && IOS_FIELD+="$(make_line "IPA" "$IOS")\n"
+          MACOS_FIELD=""; [ -n "$MACOS" ] && MACOS_FIELD+="$(make_line "DMG (Universal)" "$MACOS")\n"
           FIELDS="[]"
-          add_field() {
-            local NAME="$1"
-            local VALUE="$(echo -e "$2" | sed '/^$/d')"
-            if [ -n "$VALUE" ]; then
-              FIELDS=$(echo "$FIELDS" | jq \
-                --arg name "$NAME" \
-                --arg value "$VALUE" \
-                '. + [{"name": $name, "value": $value, "inline": false}]')
-            fi
-          }
-
-          # Artifact fields
-          [ -n "$APK_ARM64" ] && add_field "📱 Android" "$(make_line "All APKs" "$APK_ARM64")"
-          [ -n "$LINUX" ]     && add_field "🐧 Linux" "$(make_line "Linux" "$LINUX")"
-          [ -n "$WINDOWS" ]   && add_field "🪟 Windows" "$(make_line "Windows" "$WINDOWS")"
-          [ -n "$IOS" ]       && add_field "🍎 iOS" "$(make_line "iOS" "$IOS")"
-          [ -n "$MACOS" ]     && add_field "🖥️ macOS" "$(make_line "macOS" "$MACOS")"
-
-          # Build status field
-          if [ -n "$STATUS_VALUE" ]; then
-            FIELDS=$(echo "$FIELDS" | jq \
-              --arg value "$STATUS_VALUE" \
-              '. + [{"name": "🏗️ Build Status", "value": $value, "inline": false}]')
-          fi
-
-          DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | Release\n🏷️ Tag: %s\n\n[🔗 View Run](%s)\n[📦 All Artifacts (No Login)](%s)' \
-            "$OVERALL_EMOJI" "$OVERALL_LABEL" \
-            "$RUN_NUMBER" "$TAG" \
-            "$ACTION_URL" "$ARTIFACTS_URL")
-
-          PAYLOAD=$(printf '%s' "$FIELDS" | jq \
-            --arg tag "$TAG" \
-            --rawfile description <(printf '%s' "$DESCRIPTION") \
-            --argjson color "$COLOR" \
-            --arg footer "Release build • $ACTION_URL" \
-            --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
-            '{
-              "embeds": [{
-                "title": ("🚀 Release Build: " + $tag),
-                "description": $description,
-                "color": $color,
-                "fields": .,
-                "footer": { "text": $footer },
-                "timestamp": $timestamp
-              }]
-            }')
-
-          echo "Sending Discord summary notification..."
-          curl -s -X POST "${{ secrets.DISCORD_WEBHOOK_BUILDS }}" \
-            -H "Content-Type: application/json" \
-            -d "$PAYLOAD"
-          echo "✅ Discord summary notification sent"
+          add_field() { local V="$(echo -e "$2" | sed '/^$/d')"; [ -n "$V" ] && FIELDS=$(echo "$FIELDS" | jq --arg name "$1" --arg value "$V" '. + [{"name": $name, "value": $value, "inline": false}]'); }
+          [ -n "$ANDROID_FIELD" ] && add_field "📱 Android" "$ANDROID_FIELD"; [ -n "$WINDOWS_FIELD" ] && add_field "🪟 Windows" "$WINDOWS_FIELD"; [ -n "$LINUX_FIELD" ] && add_field "🐧 Linux" "$LINUX_FIELD"; [ -n "$IOS_FIELD" ] && add_field "🍎 iOS" "$IOS_FIELD"; [ -n "$MACOS_FIELD" ] && add_field "🖥️ macOS" "$MACOS_FIELD"
+          STATUS_VALUE="$(echo -e "$STATUS_LINES" | sed '/^$/d')"; [ -n "$STATUS_VALUE" ] && FIELDS=$(echo "$FIELDS" | jq --arg value "$STATUS_VALUE" '. + [{"name": "🏗️ Build Status", "value": $value, "inline": false}]')
+          DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | Release\n🏷️ Tag: %s\n\n[🔗 View Run](%s)\n[📦 All Artifacts (No Login)](%s)' "$OVERALL_EMOJI" "$OVERALL_LABEL" "$RUN_NUMBER" "$TAG" "$ACTION_URL" "$ARTIFACTS_URL")
+          PAYLOAD=$(printf '%s' "$FIELDS" | jq --arg tag "$TAG" --rawfile description <(printf '%s' "$DESCRIPTION") --argjson color "$COLOR" --arg footer "Release build • $ACTION_URL" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '{ "embeds": [{ "title": ("🚀 Release Build: " + $tag), "description": $description, "color": $color, "fields": ., "footer": { "text": $footer }, "timestamp": $timestamp }] }')
+          curl -s -X POST "${{ secrets.DISCORD_WEBHOOK_BUILDS }}" -H "Content-Type: application/json" -d "$PAYLOAD"
 
   release:
-    needs: [build-all-platforms, notify-summary]
-    if: success()
+    needs: [build-android, build-ios, build-linux, build-windows, build-macos, notify-summary]
+    if: success() && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      
+
       - uses: ncipollo/release-action@v1
         with:
           artifacts: "artifacts/**/*"

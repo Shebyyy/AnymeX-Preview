@@ -2,8 +2,6 @@ name: Build iOS
 on:
   workflow_call:
     inputs:
-      flutter-version: { type: string, required: true }
-      zsign-version: { type: string, required: true }
       source-repo: { type: string, required: true }
       source-branch: { type: string, required: false, default: main }
       pr-numbers: { type: string, required: false, default: "" }
@@ -64,7 +62,6 @@ jobs:
 
       - uses: ./assets-repo/.github/actions/setup-flutter-env
         with:
-          flutter-version: ${{ inputs.flutter-version }}
           platform: ios
           arch: arm64
           repo-dir: main-repo
@@ -98,7 +95,7 @@ jobs:
           if [ -n "$P12_BASE64" ] && [ -n "$PROVISIONING_PROFILE_BASE64" ] && [ -n "$P12_PASSWORD" ]; then
             echo "$P12_BASE64" | base64 --decode > certificate.p12
             echo "$PROVISIONING_PROFILE_BASE64" | base64 --decode > profile.mobileprovision
-            curl -sL -o zsign.zip "https://github.com/zhlynn/zsign/releases/download/v${{ inputs.zsign-version }}/zsign-v${{ inputs.zsign-version }}-macos-x64.zip"
+            curl -sL -o zsign.zip "https://github.com/zhlynn/zsign/releases/download/v${ZSIGN_VERSION}/zsign-v${ZSIGN_VERSION}-macos-x64.zip"
             unzip -q zsign.zip
             chmod +x zsign 2>/dev/null || true
             ZSIGN_EXEC=$(ls zsign* 2>/dev/null | head -n 1)
