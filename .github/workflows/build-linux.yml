@@ -77,7 +77,7 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - uses: ./.github/actions/setup-flutter-env
+      - uses: ./assets-repo/.github/actions/setup-flutter-env
         with:
           flutter-version: ${{ inputs.flutter-version }}
           platform: linux
@@ -96,7 +96,7 @@ jobs:
           wget -qO appimagetool "$APPIMAGE_URL"
           chmod +x appimagetool && sudo mv appimagetool /usr/local/bin/
 
-      - uses: ./.github/actions/setup-env
+      - uses: ./assets-repo/.github/actions/setup-env
         with:
           secrets-json: ${{ toJSON(secrets) }}
           repo-dir: main-repo

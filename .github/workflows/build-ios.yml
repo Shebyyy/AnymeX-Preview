@@ -62,7 +62,7 @@ jobs:
           SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
           ./"$SCRIPT" "${SEMVER}+${GITHUB_RUN_NUMBER}" "v${VERSION_PART}"
 
-      - uses: ./.github/actions/setup-flutter-env
+      - uses: ./assets-repo/.github/actions/setup-flutter-env
         with:
           flutter-version: ${{ inputs.flutter-version }}
           platform: ios
@@ -76,7 +76,7 @@ jobs:
           key: pods-${{ runner.os }}-ios-${{ hashFiles('main-repo/ios/Podfile.lock') }}
           restore-keys: pods-${{ runner.os }}-ios-
 
-      - uses: ./.github/actions/setup-env
+      - uses: ./assets-repo/.github/actions/setup-env
         with:
           secrets-json: ${{ toJSON(secrets) }}
           repo-dir: main-repo

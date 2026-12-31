@@ -66,7 +66,7 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - uses: ./.github/actions/setup-flutter-env
+      - uses: ./assets-repo/.github/actions/setup-flutter-env
         with:
           flutter-version: ${{ inputs.flutter-version }}
           platform: macos
@@ -80,7 +80,7 @@ jobs:
           key: pods-${{ runner.os }}-macos-${{ hashFiles('main-repo/macos/Podfile.lock') }}
           restore-keys: pods-${{ runner.os }}-macos-
 
-      - uses: ./.github/actions/setup-env
+      - uses: ./assets-repo/.github/actions/setup-env
         with:
           secrets-json: ${{ toJSON(secrets) }}
           repo-dir: main-repo
