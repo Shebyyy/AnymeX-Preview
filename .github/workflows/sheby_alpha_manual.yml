@@ -333,7 +333,7 @@ jobs:
         run: choco install unzip -y --no-progress
 
       - uses: subosito/flutter-action@v2
-        if: !(matrix.platform == 'linux' && matrix.arch == 'arm64')
+        if: matrix.platform != 'linux' || matrix.arch != 'arm64'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: ${{ github.event.inputs.build_type != 'alpha' }}
