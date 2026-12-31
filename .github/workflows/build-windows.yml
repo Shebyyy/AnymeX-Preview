@@ -111,6 +111,34 @@ jobs:
           repo-dir: main-repo
           comments-secret-name: ${{ inputs.comments-secret-name }}
 
+      - name: Build Firebase for ARM64
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $ver = "13.13.1"
+          git clone --depth 1 --branch "v$ver" https://github.com/firebase/firebase-cpp-sdk.git fb-src
+          python -m pip install absl-py
+          cmake -S fb-src -B fb-build -A ARM64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DFIREBASE_INCLUDE_LIBRARY_DEFAULT=OFF -DMSVC_RUNTIME_LIBRARY_STATIC=OFF
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build fb-build --config Release --target firebase_app --parallel
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          Invoke-WebRequest "https://dl.google.com/firebase/sdk/cpp/firebase_cpp_sdk_windows_$ver.zip" -OutFile fb.zip -UseBasicParsing
+          Expand-Archive fb.zip -DestinationPath fb-sdk
+          $sdk = "$PWD\fb-sdk\firebase_cpp_sdk_windows"
+
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $lib = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostarm64\arm64\lib.exe" | Select-Object -Last 1
+          $parts = (Get-ChildItem fb-build -Recurse -Filter *.lib | Where-Object FullName -match '\\Release\\').FullName
+          & $lib.FullName /OUT:firebase_app_arm64.lib $parts
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          # Firebase looks in the "x64" folder for any 64-bit build
+          foreach ($cfg in "Release","Debug") {
+            Copy-Item firebase_app_arm64.lib "$sdk\libs\windows\VS2019\MD\x64\$cfg\firebase_app.lib" -Force
+          }
+          "FIREBASE_CPP_SDK_DIR=$($sdk -replace '\\','/')" >> $env:GITHUB_ENV
+
       - name: Build Windows
         shell: pwsh
         run: |
