@@ -72,48 +72,12 @@ jobs:
       - name: Add simulator Rust target
         run: rustup target add aarch64-apple-ios-sim
 
-      - name: Write app env
-        env:
-          AL_CLIENT_ID: ${{ secrets.AL_CLIENT_ID }}
-          AL_CLIENT_SECRET: ${{ secrets.AL_CLIENT_SECRET }}
-          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
-          SIMKL_CLIENT_SECRET: ${{ secrets.SIMKL_CLIENT_SECRET }}
-          MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
-          MAL_CLIENT_SECRET: ${{ secrets.MAL_CLIENT_SECRET }}
-          CALLBACK_SCHEME: ${{ secrets.CALLBACK_SCHEME }}
-          GOOGLE_BOOKS_API_KEY: ${{ secrets.GOOGLE_BOOKS_API_KEY }}
-          GIT_CLIENT_ID: ${{ secrets.GIT_CLIENT_ID }}
-          GIT_CLIENT_SECRET: ${{ secrets.GIT_CLIENT_SECRET }}
-          GIT_CALLBACK_SCHEME: ${{ secrets.GIT_CALLBACK_SCHEME }}
-          COMMENTS_BASE_URL: ${{ secrets.COMMENTS_BASE_URL }}
-          BOT_BASE_URL: ${{ secrets.BOT_BASE_URL }}
-          BOT_API_SECRET: ${{ secrets.BOT_API_SECRET }}
-          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-          WATCHIUM_SERVER_URL: ${{ secrets.WATCHIUM_SERVER_URL }}
-          WATCHIUM_API_TOKEN: ${{ secrets.WATCHIUM_API_TOKEN }}
-        run: |
-          : > .env
-          for KEY in \
-            AL_CLIENT_ID \
-            AL_CLIENT_SECRET \
-            SIMKL_CLIENT_ID \
-            SIMKL_CLIENT_SECRET \
-            MAL_CLIENT_ID \
-            MAL_CLIENT_SECRET \
-            CALLBACK_SCHEME \
-            GOOGLE_BOOKS_API_KEY \
-            GIT_CLIENT_ID \
-            GIT_CLIENT_SECRET \
-            GIT_CALLBACK_SCHEME \
-            COMMENTS_BASE_URL \
-            BOT_BASE_URL \
-            BOT_API_SECRET \
-            TMDB_API_KEY \
-            WATCHIUM_SERVER_URL \
-            WATCHIUM_API_TOKEN; do
-            printf '%s=%s\n' "$KEY" "${!KEY}" >> .env
-          done
-          cp .env main-repo/.env
+      - uses: ./assets-repo/.github/actions/setup-env
+        with:
+          secrets-json: ${{ toJSON(secrets) }}
+
+      - name: Place env in source repo
+        run: cp .env main-repo/.env
 
       - name: Build for iOS Simulator
         working-directory: main-repo
