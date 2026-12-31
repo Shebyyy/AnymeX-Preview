@@ -902,6 +902,17 @@ jobs:
           if ("${{ matrix.arch }}" -eq "arm64") {
             # Workaround for flutter_qjs / quickjs missing alloca -> _alloca mapping on MSVC ARM64
             $env:CL = "/Dalloca=_alloca $env:CL"
+            # Workaround for desktop_webview_window 0.3.2 bundling x64-only WebView2Loader.dll(.lib)
+            $dwwLibs = Get-ChildItem "$env:LOCALAPPDATA\Pub\Cache\hosted\pub.dev\desktop_webview_window-*\windows\libs\x64" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($dwwLibs) {
+              $wv2Zip = "$env:TEMP\webview2.zip"
+              $wv2Dir = "$env:TEMP\webview2"
+              Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40" -OutFile $wv2Zip -UseBasicParsing
+              Expand-Archive -Path $wv2Zip -DestinationPath $wv2Dir -Force
+              Copy-Item "$wv2Dir\build\native\arm64\WebView2Loader.dll" -Destination "$($dwwLibs.FullName)\WebView2Loader.dll" -Force
+              Copy-Item "$wv2Dir\build\native\arm64\WebView2Loader.dll.lib" -Destination "$($dwwLibs.FullName)\WebView2Loader.dll.lib" -Force
+              Write-Host "Replaced desktop_webview_window WebView2Loader with ARM64 build"
+            }
             flutter build windows --release
             if ($LASTEXITCODE -ne 0) {
                 Write-Error "Flutter Windows arm64 build failed with exit code $LASTEXITCODE"
