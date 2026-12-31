@@ -147,8 +147,7 @@ jobs:
                 add_entry "windows" "arm64" "windows-11-arm"
                 ;;
               macos)
-                add_entry "macos" "arm64" "macos-latest"
-                add_entry "macos" "x64" "macos-15-intel"
+                add_entry "macos" "universal" "macos-latest"
                 ;;
               ios)
                 add_entry "ios" "arm64" "macos-latest"
@@ -324,12 +323,6 @@ jobs:
         with:
           distribution: "temurin"
           java-version: ${{ matrix.platform == 'windows' && matrix.arch == 'arm64' && '21' || '17' }}
-
-      - name: Select latest stable Xcode (macOS Intel)
-        if: matrix.platform == 'macos' && matrix.arch == 'x64'
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
 
       - name: Install unzip for Flutter setup (Windows)
         if: runner.os == 'Windows'
@@ -967,22 +960,20 @@ jobs:
           flutter pub get
           dart run jni:setup
           # macos-latest ships a partial x86_64 rust-std; repair it so universal builds work
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            host=$(rustc -vV | awk '/^host:/{print $2}')
-            if ! rustup target list --installed --toolchain stable | grep -qx 'x86_64-apple-darwin'; then
-              if [ "$host" != "x86_64-apple-darwin" ]; then
-                rm -rf "$(rustc --print sysroot)/lib/rustlib/x86_64-apple-darwin"
-              fi
-              if ! rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin; then
-                rustup toolchain uninstall stable
-                rustup toolchain install stable --profile minimal \
-                  --target aarch64-apple-darwin \
-                  --target x86_64-apple-darwin
-              fi
+          host=$(rustc -vV | awk '/^host:/{print $2}')
+          if ! rustup target list --installed --toolchain stable | grep -qx 'x86_64-apple-darwin'; then
+            if [ "$host" != "x86_64-apple-darwin" ]; then
+              rm -rf "$(rustc --print sysroot)/lib/rustlib/x86_64-apple-darwin"
             fi
-            rustup target add --toolchain stable aarch64-apple-darwin
-            rustup target list --installed --toolchain stable
+            if ! rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin; then
+              rustup toolchain uninstall stable
+              rustup toolchain install stable --profile minimal \
+                --target aarch64-apple-darwin \
+                --target x86_64-apple-darwin
+            fi
           fi
+          rustup target add --toolchain stable aarch64-apple-darwin
+          rustup target list --installed --toolchain stable
           flutter build macos --release
 
           APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
@@ -996,11 +987,7 @@ jobs:
             DMG_VOL_NAME="AnymeX Alpha"
           fi
 
-          if [ "${{ matrix.arch }}" = "x64" ]; then
-            DMG_FILE="${APP_NAME}-x86_64.dmg"
-          else
-            DMG_FILE="${APP_NAME}.dmg"
-          fi
+          DMG_FILE="${APP_NAME}.dmg"
 
           mkdir -p temp_dir build/macos/Release
           cp -R "$APP_PATH" temp_dir/
@@ -1115,15 +1102,9 @@ jobs:
           path: main-repo/build/windows/*/runner/Release/AnymeX-Windows-arm64.zip
 
       - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'macos' && matrix.arch == 'arm64'
+        if: matrix.platform == 'macos'
         with:
           name: AnymeX-macOS
-          path: main-repo/build/macos/Release/${{ env.DMG_FILE }}
-
-      - uses: actions/upload-artifact@v4
-        if: matrix.platform == 'macos' && matrix.arch == 'x64'
-        with:
-          name: AnymeX-macOS-x86_64
           path: main-repo/build/macos/Release/${{ env.DMG_FILE }}
 
       # ── Notify Discord immediately on failure ─
@@ -1324,7 +1305,6 @@ jobs:
           echo "WIN_INSTALLER=$(get_artifact "AnymeX-Windows-installer")"     >> $GITHUB_ENV
           echo "WIN_ARM64_ZIP=$(get_artifact "AnymeX-Windows-arm64-zip")"     >> $GITHUB_ENV
           echo "MACOS=$(get_artifact "AnymeX-macOS")"                         >> $GITHUB_ENV
-          echo "MACOS_X64=$(get_artifact "AnymeX-macOS-x86_64")"              >> $GITHUB_ENV
 
       - name: Send Discord Notification
         run: |
@@ -1482,8 +1462,7 @@ jobs:
           [ -n "$IOS" ]   && IOS_FIELD+="$(make_line "IPA" "$IOS")\n"
 
           MACOS_FIELD=""
-          [ -n "$MACOS" ]     && MACOS_FIELD+="$(make_line "DMG (arm64)" "$MACOS")\n"
-          [ -n "$MACOS_X64" ] && MACOS_FIELD+="$(make_line "DMG (x64)"   "$MACOS_X64")\n"
+          [ -n "$MACOS" ]     && MACOS_FIELD+="$(make_line "DMG (Universal)" "$MACOS")\n"
 
           # Build fields array
           FIELDS="[]"
