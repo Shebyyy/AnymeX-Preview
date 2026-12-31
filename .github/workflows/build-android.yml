@@ -101,13 +101,13 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          if [ ! -d "$HOME/cmake/cmake-3.18.1-Linux_x86_64" ]; then
+          if [ ! -d "$HOME/cmake/cmake-3.18.1-Linux-x86_64" ]; then
             mkdir -p $HOME/cmake && cd $HOME/cmake
-            wget -q https://github.com/Kitware/CMake/releases/download/v3.18.1/cmake-3.18.1-Linux_x86_64.tar.gz
-            tar -xzf cmake-3.18.1-Linux_x86_64.tar.gz
+            wget -q https://github.com/Kitware/CMake/releases/download/v3.18.1/cmake-3.18.1-Linux-x86_64.tar.gz
+            tar -xzf cmake-3.18.1-Linux-x86_64.tar.gz
           fi
           cd "$GITHUB_WORKSPACE/main-repo"
-          echo "cmake.dir=$HOME/cmake/cmake-3.18.1-Linux_x86_64" >> android/local.properties
+          echo "cmake.dir=$HOME/cmake/cmake-3.18.1-Linux-x86_64" >> android/local.properties
           mkdir -p android/app
           echo "$KEYSTORE_BASE64" | base64 -d > android/app/anymex.jks
           cat > android/key.properties << EOF
