@@ -331,7 +331,10 @@ jobs:
             '{ "embeds": [{ "title": ("🔨 Sheby Build: " + $tag), "description": $description, "color": $color, "fields": ., "footer": { "text": $footer }, "timestamp": $timestamp }] }')
 
           [ -n "$MENTION" ] && PAYLOAD=$(echo "$PAYLOAD" | jq --arg mention "$MENTION" '. + {"content": $mention}')
-          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "${{ secrets.DISCORD_WEBHOOK_BUILDS }}?wait=true" \
+          WEBHOOK="${{ secrets.DISCORD_WEBHOOK_BUILDS }}"
+          SEP="?"
+          [[ "$WEBHOOK" == *"?"* ]] && SEP="&"
+          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "${WEBHOOK}${SEP}wait=true" \
             -H "Content-Type: application/json" \
             -d "$PAYLOAD")
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
