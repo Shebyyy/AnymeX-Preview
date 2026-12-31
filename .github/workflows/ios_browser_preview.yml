@@ -75,9 +75,7 @@ jobs:
       - uses: ./assets-repo/.github/actions/setup-env
         with:
           secrets-json: ${{ toJSON(secrets) }}
-
-      - name: Place env in source repo
-        run: cp .env main-repo/.env
+          repo-dir: main-repo
 
       - name: Build for iOS Simulator
         working-directory: main-repo
