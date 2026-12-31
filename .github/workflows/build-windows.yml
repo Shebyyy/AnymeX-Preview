@@ -116,14 +116,11 @@ jobs:
         shell: pwsh
         run: |
           $ver = "13.13.1"
-          Invoke-WebRequest "https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-windows-arm64.zip" -OutFile cmake.zip -UseBasicParsing
-          Expand-Archive cmake.zip -DestinationPath cmake-arm64 -Force
-          $cmake = "$PWD\cmake-arm64\cmake-3.31.6-windows-arm64\bin\cmake.exe"
           git clone --depth 1 --branch "v$ver" https://github.com/firebase/firebase-cpp-sdk.git fb-src
           python -m pip install absl-py
-          & $cmake -S fb-src -B fb-build -A ARM64 -DFIREBASE_INCLUDE_LIBRARY_DEFAULT=OFF -DMSVC_RUNTIME_LIBRARY_STATIC=OFF
+          cmake -S fb-src -B fb-build -A ARM64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" -DFIREBASE_INCLUDE_LIBRARY_DEFAULT=OFF -DMSVC_RUNTIME_LIBRARY_STATIC=OFF
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          & $cmake --build fb-build --config Release --target firebase_app --parallel
+          cmake --build fb-build --config Release --target firebase_app --parallel
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
           Invoke-WebRequest "https://dl.google.com/firebase/sdk/cpp/firebase_cpp_sdk_windows_$ver.zip" -OutFile fb.zip -UseBasicParsing
