@@ -1,0 +1,255 @@
+name: Build Linux
+on:
+  workflow_call:
+    inputs:
+      flutter-version: { type: string, required: true }
+      source-repo: { type: string, required: true }
+      source-branch: { type: string, required: false, default: main }
+      pr-numbers: { type: string, required: false, default: "" }
+      build-type: { type: string, required: false, default: alpha }
+      effective-tag: { type: string, required: true }
+      comments-secret-name: { type: string, required: false, default: COMMENTS_BASE_URL_TEST }
+    secrets:
+      inherit
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: assets-repo
+
+      - name: Clone source repo
+        shell: bash
+        run: |
+          if [ -z "${{ inputs.pr-numbers }}" ]; then
+            git clone --depth 1 --branch "${{ inputs.source-branch }}" "https://github.com/${{ inputs.source-repo }}.git" main-repo
+          else
+            git clone --branch "${{ inputs.source-branch }}" "https://github.com/${{ inputs.source-repo }}.git" main-repo
+          fi
+
+      - name: Merge PRs
+        if: inputs.pr-numbers != ''
+        shell: bash
+        run: |
+          cd main-repo
+          git config user.email "ci-bot@github.com"
+          git config user.name "CI Bot"
+          IFS=',' read -ra PRS <<< "${{ inputs.pr-numbers }}"
+          for PR in "${PRS[@]}"; do
+            PR=$(echo "$PR" | xargs)
+            git fetch origin "refs/pull/$PR/head:pr/$PR"
+            git merge "pr/$PR" --no-ff -m "ci: merge PR #$PR for build"
+          done
+
+      - name: Copy preview assets & rename
+        if: inputs.build-type == 'alpha' || inputs.build-type == 'beta'
+        shell: bash
+        run: |
+          mkdir -p main-repo/assets/images
+          if [ "${{ inputs.build-type }}" = "alpha" ]; then
+            cp assets-repo/assets_alpha/images/logo.png main-repo/assets/images/
+            cp assets-repo/assets_alpha/images/logo_transparent.png main-repo/assets/images/
+            cp assets-repo/scripts/rename_app_alpha.sh main-repo/scripts/
+            SCRIPT="scripts/rename_app_alpha.sh"
+          else
+            cp assets-repo/assets/images/logo.png main-repo/assets/images/
+            cp assets-repo/assets/images/logo_transparent.png main-repo/assets/images/
+            cp assets-repo/scripts/rename_app.sh main-repo/scripts/
+            SCRIPT="scripts/rename_app.sh"
+          fi
+          cd main-repo
+          chmod +x "$SCRIPT"
+          VERSION_PART="${{ inputs.effective-tag }}"
+          VERSION_PART="${VERSION_PART#v}"
+          SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
+          ./"$SCRIPT" "${SEMVER}+${GITHUB_RUN_NUMBER}" "v${VERSION_PART}"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - uses: ./.github/actions/setup-flutter-env
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          platform: linux
+          arch: ${{ matrix.arch }}
+          repo-dir: main-repo
+
+      - name: Setup Linux
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build cmake maven clang mpv libgtk-3-dev libblkid-dev liblzma-dev pkg-config libmpv-dev webkit2gtk-4.1 fuse rpm elfutils dpkg-dev
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            APPIMAGE_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage"
+          else
+            APPIMAGE_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          fi
+          wget -qO appimagetool "$APPIMAGE_URL"
+          chmod +x appimagetool && sudo mv appimagetool /usr/local/bin/
+
+      - uses: ./.github/actions/setup-env
+        with:
+          secrets-json: ${{ toJSON(secrets) }}
+          repo-dir: main-repo
+          comments-secret-name: ${{ inputs.comments-secret-name }}
+
+      - name: Build Linux
+        run: |
+          cd main-repo
+          git checkout -- lib/Services/Mangayomi/Eval/JavaScript/Utils.dart 2>/dev/null || true
+          rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
+          flutter pub get
+          flutter build linux --release
+
+          RAW_VER="${{ inputs.effective-tag }}"
+          RAW_VER="${RAW_VER#v}"
+          RAW_VER="${RAW_VER%%+*}"
+          if ! echo "$RAW_VER" | grep -qE '^[0-9]'; then
+            RAW_VER=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//; s/+.*//' | tr -d '\r')
+          fi
+          RPM_VER="${RAW_VER//-/_}"
+          DEB_VER="${RAW_VER//-/\~}"
+
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            FLUTTER_ARCH="arm64"; RPM_ARCH="aarch64"; DEB_ARCH="arm64"; SUFFIX="-arm64"
+          else
+            FLUTTER_ARCH="x64"; RPM_ARCH="x86_64"; DEB_ARCH="amd64"; SUFFIX=""
+          fi
+
+          BUNDLE_DIR="build/linux/${FLUTTER_ARCH}/release/bundle"
+          RELEASE_DIR="build/linux/${FLUTTER_ARCH}/release"
+
+          APP_NAME="AnymeX"
+          [ "${{ inputs.build-type }}" = "alpha" ] && APP_NAME="AnymeX Alpha"
+          [ "${{ inputs.build-type }}" = "beta" ] && APP_NAME="AnymeX Beta"
+
+          # AppImage
+          rm -rf AppDir && mkdir -p AppDir/usr/{bin,share/icons/hicolor/256x256/apps,lib}
+          cp -r "${BUNDLE_DIR}/"* AppDir/usr/bin/
+          [ -d "build/jni_libs" ] && cp build/jni_libs/*.so AppDir/usr/bin/lib/ 2>/dev/null || true
+          cp assets/images/logo.png AppDir/usr/share/icons/hicolor/256x256/apps/anymex.png
+          cp assets/images/logo.png AppDir/anymex.png
+          cat > AppDir/anymex.desktop << EOF
+          [Desktop Entry]
+          Name=${APP_NAME}
+          Exec=usr/bin/anymex %u
+          Icon=anymex
+          MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
+          Type=Application
+          Categories=Utility;
+          EOF
+          cat > AppDir/AppRun << 'EOF'
+          #!/bin/sh
+          SELF=$(readlink -f "$0")
+          HERE=${SELF%/*}
+          export PATH="${HERE}/usr/bin/:${PATH}"
+          export LD_LIBRARY_PATH="${HERE}/usr/bin/lib/:${HERE}/usr/lib/:${LD_LIBRARY_PATH}"
+          exec "${HERE}/usr/bin/anymex" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          /usr/local/bin/appimagetool AppDir "${RELEASE_DIR}/AnymeX-Linux${SUFFIX}.AppImage"
+
+          # RPM
+          rm -rf rpm_build && mkdir -p rpm_build/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cp -r "${BUNDLE_DIR}" "rpm_build/SOURCES/anymex-${RPM_VER}"
+          tar czf "rpm_build/SOURCES/anymex-${RPM_VER}.tar.gz" -C rpm_build/SOURCES "anymex-${RPM_VER}"
+          mkdir -p rpm_build/SOURCES/usr/share/icons/hicolor/256x256/apps
+          cp assets/images/logo.png rpm_build/SOURCES/usr/share/icons/hicolor/256x256/apps/anymex.png
+          cat > rpm_build/SPECS/anymex.spec << EOF
+          Name: anymex
+          Version: ${RPM_VER}
+          Release: 1%{?dist}
+          Summary: AnymeX Flutter app
+          License: MIT
+          Source0: %{name}-%{version}.tar.gz
+          BuildArch: ${RPM_ARCH}
+          %global debug_package %{nil}
+          %description
+          AnymeX is a Flutter-based opensource app for tracking anime, mangas and novels.
+          %prep
+          %setup -q
+          %install
+          mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/applications %{buildroot}/usr/share/icons/hicolor/256x256/apps
+          cp -r * %{buildroot}/usr/bin/
+          cp -r %{_sourcedir}/usr/share/* %{buildroot}/usr/share/
+          cat > %{buildroot}/usr/share/applications/anymex.desktop << 'EOL'
+          [Desktop Entry]
+          Name=${APP_NAME}
+          Exec=/usr/bin/anymex %u
+          Icon=anymex
+          MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
+          Type=Application
+          Categories=Utility;
+          EOL
+          %files
+          /usr/bin/*
+          /usr/share/applications/anymex.desktop
+          /usr/share/icons/hicolor/256x256/apps/anymex.png
+          EOF
+          rpmbuild --define "_topdir $(pwd)/rpm_build" -bb rpm_build/SPECS/anymex.spec
+          mv "rpm_build/RPMS/${RPM_ARCH}/"*.rpm "${RELEASE_DIR}/AnymeX-Linux${SUFFIX}.rpm"
+
+          # DEB
+          rm -rf deb_build && mkdir -p deb_build/DEBIAN deb_build/opt/anymex deb_build/usr/bin deb_build/usr/share/applications deb_build/usr/share/icons/hicolor/256x256/apps
+          cp -r "${BUNDLE_DIR}/"* deb_build/opt/anymex/
+          if [ -d "build/jni_libs" ]; then
+            mkdir -p deb_build/opt/anymex/lib
+            cp build/jni_libs/*.so deb_build/opt/anymex/lib/ 2>/dev/null || true
+          fi
+          ln -s /opt/anymex/anymex deb_build/usr/bin/anymex
+          cp assets/images/logo.png deb_build/usr/share/icons/hicolor/256x256/apps/anymex.png
+          cat > deb_build/usr/share/applications/anymex.desktop << EOF
+          [Desktop Entry]
+          Name=${APP_NAME}
+          Exec=/usr/bin/anymex %u
+          Icon=anymex
+          MimeType=x-scheme-handler/anymex;x-scheme-handler/dar;x-scheme-handler/sugoireads;x-scheme-handler/mangayomi;x-scheme-handler/cloudstreamrepo;x-scheme-handler/sora;x-scheme-handler/tachiyomi;x-scheme-handler/mihon;x-scheme-handler/aniyomi;x-scheme-handler/kotatsu;x-scheme-handler/lnreader;x-scheme-handler/legado;x-scheme-handler/tsundoku;x-scheme-handler/ireader;x-scheme-handler/stremio;x-scheme-handler/nuvio;
+          Type=Application
+          Categories=Utility;
+          StartupNotify=true
+          EOF
+          cat > deb_build/DEBIAN/control << EOF
+          Package: anymex
+          Version: ${DEB_VER}
+          Section: utils
+          Priority: optional
+          Architecture: ${DEB_ARCH}
+          Depends: libgtk-3-0, libmpv2 | libmpv1, libwebkit2gtk-4.1-0, libepoxy0, libsoup-3.0-0
+          Maintainer: RyanYuuki <https://github.com/RyanYuuki/AnymeX>
+          Description: AnymeX is a Flutter-based opensource app for tracking anime, mangas and novels.
+          EOF
+          dpkg-deb --build --root-owner-group deb_build "${RELEASE_DIR}/AnymeX-Linux${SUFFIX}.deb"
+
+          # ZIP
+          cd "${BUNDLE_DIR}" && zip -qr "../AnymeX-Linux${SUFFIX}.zip" ./*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch == 'arm64' && 'AnymeX-Linux-arm64-zip' || 'AnymeX-Linux-zip' }}
+          path: main-repo/build/linux/${{ matrix.arch }}/release/AnymeX-Linux*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch == 'arm64' && 'AnymeX-Linux-arm64-AppImage' || 'AnymeX-Linux-AppImage' }}
+          path: main-repo/build/linux/${{ matrix.arch }}/release/AnymeX-Linux*.AppImage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch == 'arm64' && 'AnymeX-Linux-arm64-rpm' || 'AnymeX-Linux-rpm' }}
+          path: main-repo/build/linux/${{ matrix.arch }}/release/AnymeX-Linux*.rpm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch == 'arm64' && 'AnymeX-Linux-arm64-deb' || 'AnymeX-Linux-deb' }}
+          path: main-repo/build/linux/${{ matrix.arch }}/release/AnymeX-Linux*.deb

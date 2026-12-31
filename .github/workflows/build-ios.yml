@@ -1,0 +1,117 @@
+name: Build iOS
+on:
+  workflow_call:
+    inputs:
+      flutter-version: { type: string, required: true }
+      zsign-version: { type: string, required: true }
+      source-repo: { type: string, required: true }
+      source-branch: { type: string, required: false, default: main }
+      pr-numbers: { type: string, required: false, default: "" }
+      build-type: { type: string, required: false, default: alpha }
+      effective-tag: { type: string, required: true }
+      comments-secret-name: { type: string, required: false, default: COMMENTS_BASE_URL_TEST }
+    secrets:
+      inherit
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: assets-repo
+
+      - name: Clone source repo
+        shell: bash
+        run: |
+          if [ -z "${{ inputs.pr-numbers }}" ]; then
+            git clone --depth 1 --branch "${{ inputs.source-branch }}" "https://github.com/${{ inputs.source-repo }}.git" main-repo
+          else
+            git clone --branch "${{ inputs.source-branch }}" "https://github.com/${{ inputs.source-repo }}.git" main-repo
+          fi
+
+      - name: Merge PRs
+        if: inputs.pr-numbers != ''
+        shell: bash
+        run: |
+          cd main-repo
+          git config user.email "ci-bot@github.com"
+          git config user.name "CI Bot"
+          IFS=',' read -ra PRS <<< "${{ inputs.pr-numbers }}"
+          for PR in "${PRS[@]}"; do
+            PR=$(echo "$PR" | xargs)
+            git fetch origin "refs/pull/$PR/head:pr/$PR"
+            git merge "pr/$PR" --no-ff -m "ci: merge PR #$PR for build"
+          done
+
+      - name: Copy preview assets & rename
+        if: inputs.build-type == 'alpha' || inputs.build-type == 'beta'
+        shell: bash
+        run: |
+          if [ "${{ inputs.build-type }}" = "alpha" ]; then
+            cp -r assets-repo/logo_alpha/ios/Runner/Assets.xcassets/AppIcon.appiconset/* main-repo/ios/Runner/Assets.xcassets/AppIcon.appiconset/
+            cp assets-repo/scripts/rename_app_alpha.sh main-repo/scripts/
+            SCRIPT="scripts/rename_app_alpha.sh"
+          else
+            cp -r assets-repo/logo/ios/Runner/Assets.xcassets/AppIcon.appiconset/* main-repo/ios/Runner/Assets.xcassets/AppIcon.appiconset/
+            cp assets-repo/scripts/rename_app.sh main-repo/scripts/
+            SCRIPT="scripts/rename_app.sh"
+          fi
+          cd main-repo
+          chmod +x "$SCRIPT"
+          VERSION_PART="${{ inputs.effective-tag }}"
+          VERSION_PART="${VERSION_PART#v}"
+          SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
+          ./"$SCRIPT" "${SEMVER}+${GITHUB_RUN_NUMBER}" "v${VERSION_PART}"
+
+      - uses: ./.github/actions/setup-flutter-env
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          platform: ios
+          arch: arm64
+          repo-dir: main-repo
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-ios-${{ hashFiles('main-repo/ios/Podfile.lock') }}
+          restore-keys: pods-${{ runner.os }}-ios-
+
+      - uses: ./.github/actions/setup-env
+        with:
+          secrets-json: ${{ toJSON(secrets) }}
+          repo-dir: main-repo
+          comments-secret-name: ${{ inputs.comments-secret-name }}
+
+      - name: Build iOS
+        env:
+          P12_BASE64: ${{ secrets.P12_CERTIFICATE }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+        run: |
+          cd main-repo
+          git checkout -- lib/Services/Mangayomi/Eval/JavaScript/Utils.dart 2>/dev/null || true
+          rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
+          flutter pub get
+          flutter build ios --release --no-codesign --verbose
+          mkdir -p build/ios/iphoneos/Payload
+          ln -s ../Runner.app build/ios/iphoneos/Payload/Runner.app
+          if [ -n "$P12_BASE64" ] && [ -n "$PROVISIONING_PROFILE_BASE64" ] && [ -n "$P12_PASSWORD" ]; then
+            echo "$P12_BASE64" | base64 --decode > certificate.p12
+            echo "$PROVISIONING_PROFILE_BASE64" | base64 --decode > profile.mobileprovision
+            curl -sL -o zsign.zip "https://github.com/zhlynn/zsign/releases/download/v${{ inputs.zsign-version }}/zsign-v${{ inputs.zsign-version }}-macos-x64.zip"
+            unzip -q zsign.zip
+            chmod +x zsign 2>/dev/null || true
+            ZSIGN_EXEC=$(ls zsign* 2>/dev/null | head -n 1)
+            $ZSIGN_EXEC -f -k ./certificate.p12 -p "$P12_PASSWORD" -m ./profile.mobileprovision ./build/ios/iphoneos/Payload/Runner.app
+          else
+            echo "⚠️ No signing secrets — building unsigned .ipa"
+          fi
+          cd build/ios/iphoneos
+          zip -qr ./AnymeX-iOS.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnymeX-iOS
+          path: main-repo/build/ios/iphoneos/AnymeX-iOS.ipa

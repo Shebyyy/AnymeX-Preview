@@ -1,0 +1,132 @@
+name: Build macOS (Universal)
+on:
+  workflow_call:
+    inputs:
+      flutter-version: { type: string, required: true }
+      source-repo: { type: string, required: true }
+      source-branch: { type: string, required: false, default: main }
+      pr-numbers: { type: string, required: false, default: "" }
+      build-type: { type: string, required: false, default: alpha }
+      effective-tag: { type: string, required: true }
+      comments-secret-name: { type: string, required: false, default: COMMENTS_BASE_URL_TEST }
+    secrets:
+      inherit
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: assets-repo
+
+      - name: Clone source repo
+        shell: bash
+        run: |
+          if [ -z "${{ inputs.pr-numbers }}" ]; then
+            git clone --depth 1 --branch "${{ inputs.source-branch }}" "https://github.com/${{ inputs.source-repo }}.git" main-repo
+          else
+            git clone --branch "${{ inputs.source-branch }}" "https://github.com/${{ inputs.source-repo }}.git" main-repo
+          fi
+
+      - name: Merge PRs
+        if: inputs.pr-numbers != ''
+        shell: bash
+        run: |
+          cd main-repo
+          git config user.email "ci-bot@github.com"
+          git config user.name "CI Bot"
+          IFS=',' read -ra PRS <<< "${{ inputs.pr-numbers }}"
+          for PR in "${PRS[@]}"; do
+            PR=$(echo "$PR" | xargs)
+            git fetch origin "refs/pull/$PR/head:pr/$PR"
+            git merge "pr/$PR" --no-ff -m "ci: merge PR #$PR for build"
+          done
+
+      - name: Copy preview assets & rename
+        if: inputs.build-type == 'alpha' || inputs.build-type == 'beta'
+        shell: bash
+        run: |
+          if [ "${{ inputs.build-type }}" = "alpha" ]; then
+            cp -r assets-repo/logo_alpha/macos/Runner/Assets.xcassets/AppIcon.appiconset/* main-repo/macos/Runner/Assets.xcassets/AppIcon.appiconset/
+            cp assets-repo/scripts/rename_app_alpha.sh main-repo/scripts/
+            SCRIPT="scripts/rename_app_alpha.sh"
+          else
+            cp -r assets-repo/logo/macos/Runner/Assets.xcassets/AppIcon.appiconset/* main-repo/macos/Runner/Assets.xcassets/AppIcon.appiconset/
+            cp assets-repo/scripts/rename_app.sh main-repo/scripts/
+            SCRIPT="scripts/rename_app.sh"
+          fi
+          cd main-repo
+          chmod +x "$SCRIPT"
+          VERSION_PART="${{ inputs.effective-tag }}"
+          VERSION_PART="${VERSION_PART#v}"
+          SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
+          ./"$SCRIPT" "${SEMVER}+${GITHUB_RUN_NUMBER}" "v${VERSION_PART}"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - uses: ./.github/actions/setup-flutter-env
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          platform: macos
+          arch: universal
+          repo-dir: main-repo
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-macos-${{ hashFiles('main-repo/macos/Podfile.lock') }}
+          restore-keys: pods-${{ runner.os }}-macos-
+
+      - uses: ./.github/actions/setup-env
+        with:
+          secrets-json: ${{ toJSON(secrets) }}
+          repo-dir: main-repo
+          comments-secret-name: ${{ inputs.comments-secret-name }}
+
+      - name: Build macOS Universal
+        run: |
+          cd main-repo
+          command -v mvn &> /dev/null || brew install maven
+          git checkout -- lib/Services/Mangayomi/Eval/JavaScript/Utils.dart 2>/dev/null || true
+          rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
+          flutter pub get
+          dart run jni:setup
+
+          host=$(rustc -vV | awk '/^host:/{print $2}')
+          if ! rustup target list --installed --toolchain stable | grep -qx 'x86_64-apple-darwin'; then
+            if [ "$host" != "x86_64-apple-darwin" ]; then
+              rm -rf "$(rustc --print sysroot)/lib/rustlib/x86_64-apple-darwin"
+            fi
+            if ! rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin; then
+              rustup toolchain uninstall stable
+              rustup toolchain install stable --profile minimal \
+                --target aarch64-apple-darwin \
+                --target x86_64-apple-darwin
+            fi
+          fi
+          rustup target add --toolchain stable aarch64-apple-darwin
+          flutter build macos --release
+
+          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          [ -z "$APP_PATH" ] && echo "❌ No .app found!" && exit 1
+          lipo -info "$APP_PATH/Contents/MacOS/"* 2>/dev/null || true
+          APP_NAME=$(basename "$APP_PATH" .app)
+          DMG_VOL_NAME="$APP_NAME"
+          [ "${{ inputs.build-type }}" = "alpha" ] && DMG_VOL_NAME="AnymeX Alpha"
+          [ "${{ inputs.build-type }}" = "beta" ] && DMG_VOL_NAME="AnymeX Beta"
+          mkdir -p temp_dir build/macos/Release
+          cp -R "$APP_PATH" temp_dir/
+          ln -s /Applications temp_dir/Applications
+          hdiutil create -volname "$DMG_VOL_NAME" -srcfolder temp_dir -ov -format UDZO "build/macos/Release/${APP_NAME}.dmg"
+          rm -rf temp_dir
+          echo "DMG_FILE=${APP_NAME}.dmg" >> $GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnymeX-macOS
+          path: main-repo/build/macos/Release/${{ env.DMG_FILE }}

@@ -1,0 +1,52 @@
+name: Setup .env (Preview)
+description: Single source of truth for generating .env from GitHub Secrets in AnymeX-Preview
+inputs:
+  secrets-json:
+    description: JSON-encoded secrets object from the caller workflow (toJSON(secrets))
+    required: true
+  repo-dir:
+    description: Directory to write .env into
+    required: false
+    default: main-repo
+  comments-secret-name:
+    description: Secret name to use for COMMENTS_BASE_URL (COMMENTS_BASE_URL_TEST or COMMENTS_BASE_URL)
+    required: false
+    default: COMMENTS_BASE_URL_TEST
+
+runs:
+  using: composite
+  steps:
+    - name: Write .env
+      shell: bash
+      env:
+        SECRETS_JSON: ${{ inputs.secrets-json }}
+        REPO_DIR: ${{ inputs.repo-dir }}
+        COMMENTS_SECRET_NAME: ${{ inputs.comments-secret-name }}
+      run: |
+        KEYS=(
+          AL_CLIENT_ID
+          AL_CLIENT_SECRET
+          SIMKL_CLIENT_ID
+          SIMKL_CLIENT_SECRET
+          MAL_CLIENT_ID
+          MAL_CLIENT_SECRET
+          CALLBACK_SCHEME
+          GOOGLE_BOOKS_API_KEY
+          GIT_CLIENT_ID
+          GIT_CLIENT_SECRET
+          GIT_CALLBACK_SCHEME
+          BOT_BASE_URL
+          BOT_API_SECRET
+          SUPABASE_ANON_KEY
+          WATCHIUM_SERVER_URL
+          WATCHIUM_API_TOKEN
+          TMDB_API_KEY
+        )
+        TARGET="${REPO_DIR}/.env"
+        : > "$TARGET"
+        for KEY in "${KEYS[@]}"; do
+          VAL=$(echo "$SECRETS_JSON" | jq -r --arg k "$KEY" '.[$k] // ""')
+          echo "${KEY}=${VAL}" >> "$TARGET"
+        done
+        COMMENTS_VAL=$(echo "$SECRETS_JSON" | jq -r --arg k "$COMMENTS_SECRET_NAME" '.[$k] // ""')
+        echo "COMMENTS_BASE_URL=${COMMENTS_VAL}" >> "$TARGET"

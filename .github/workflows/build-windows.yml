@@ -1,0 +1,174 @@
+name: Build Windows
+on:
+  workflow_call:
+    inputs:
+      flutter-version: { type: string, required: true }
+      source-repo: { type: string, required: true }
+      source-branch: { type: string, required: false, default: main }
+      pr-numbers: { type: string, required: false, default: "" }
+      build-type: { type: string, required: false, default: alpha }
+      effective-tag: { type: string, required: true }
+      comments-secret-name: { type: string, required: false, default: COMMENTS_BASE_URL_TEST }
+    secrets:
+      inherit
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: windows-latest
+          - arch: arm64
+            os: windows-11-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: assets-repo
+
+      - name: Clone source repo
+        shell: bash
+        run: |
+          if [ -z "${{ inputs.pr-numbers }}" ]; then
+            git clone --depth 1 --branch "${{ inputs.source-branch }}" "https://github.com/${{ inputs.source-repo }}.git" main-repo
+          else
+            git clone --branch "${{ inputs.source-branch }}" "https://github.com/${{ inputs.source-repo }}.git" main-repo
+          fi
+
+      - name: Merge PRs
+        if: inputs.pr-numbers != ''
+        shell: bash
+        run: |
+          cd main-repo
+          git config user.email "ci-bot@github.com"
+          git config user.name "CI Bot"
+          IFS=',' read -ra PRS <<< "${{ inputs.pr-numbers }}"
+          for PR in "${PRS[@]}"; do
+            PR=$(echo "$PR" | xargs)
+            git fetch origin "refs/pull/$PR/head:pr/$PR"
+            git merge "pr/$PR" --no-ff -m "ci: merge PR #$PR for build"
+          done
+
+      - name: Copy preview assets & rename
+        if: inputs.build-type == 'alpha' || inputs.build-type == 'beta'
+        shell: bash
+        run: |
+          if [ "${{ inputs.build-type }}" = "alpha" ]; then
+            cp assets-repo/logo_alpha/windows/runner/resources/app_icon.ico main-repo/windows/runner/resources/
+            cp assets-repo/logo_alpha/anymex.ico main-repo/
+            cp assets-repo/scripts/rename_app_alpha.sh main-repo/scripts/
+            SCRIPT="scripts/rename_app_alpha.sh"
+          else
+            cp assets-repo/logo/windows/runner/resources/app_icon.ico main-repo/windows/runner/resources/
+            cp assets-repo/logo/anymex.ico main-repo/
+            cp assets-repo/scripts/rename_app.sh main-repo/scripts/
+            SCRIPT="scripts/rename_app.sh"
+          fi
+          cd main-repo
+          sed -i 's/\r$//' "$SCRIPT"
+          chmod +x "$SCRIPT"
+          VERSION_PART="${{ inputs.effective-tag }}"
+          VERSION_PART="${VERSION_PART#v}"
+          SEMVER=$(echo "$VERSION_PART" | cut -d'+' -f1 | cut -d'-' -f1)
+          ./"$SCRIPT" "${SEMVER}+${GITHUB_RUN_NUMBER}" "v${VERSION_PART}"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: ${{ matrix.arch == 'arm64' && '21' || '17' }}
+
+      - name: Install unzip for Flutter setup
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
+      - uses: ./.github/actions/setup-flutter-env
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          platform: windows
+          arch: ${{ matrix.arch }}
+          repo-dir: main-repo
+
+      - name: Setup Windows (Install Inno)
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $isccPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (Test-Path $isccPath) { exit 0 }
+          $installer = "$env:TEMP\innosetup.exe"
+          Invoke-WebRequest -Uri "https://jrsoftware.org/download.php/is.exe" -OutFile $installer -UseBasicParsing
+          Start-Process -FilePath $installer -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-" -Wait -NoNewWindow
+          if (-not (Test-Path $isccPath)) { Write-Error "Inno Setup install failed"; exit 1 }
+
+      - name: Add Inno Setup to PATH
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $innoPath = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          if (-not (Test-Path $innoPath)) { Write-Error "Inno Setup dir not found"; exit 1 }
+          echo "$innoPath" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - uses: ./.github/actions/setup-env
+        with:
+          secrets-json: ${{ toJSON(secrets) }}
+          repo-dir: main-repo
+          comments-secret-name: ${{ inputs.comments-secret-name }}
+
+      - name: Build Windows
+        shell: pwsh
+        run: |
+          cd main-repo
+          $pubGitDir = if ($env:PUB_CACHE) { "$env:PUB_CACHE\git" } else { "$HOME\.pub-cache\git" }
+          if (Test-Path $pubGitDir) { Remove-Item -Recurse -Force $pubGitDir }
+          flutter pub get
+          dart run jni:setup
+          if ("${{ matrix.arch }}" -eq "arm64") {
+            $env:CL = "/Dalloca=_alloca $env:CL"
+            $dwwLibs = Get-ChildItem "$env:LOCALAPPDATA\Pub\Cache\hosted\pub.dev\desktop_webview_window-*\windows\libs\x64" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($dwwLibs) {
+              $wv2Zip = "$env:TEMP\webview2.zip"
+              $wv2Dir = "$env:TEMP\webview2"
+              Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.2903.40" -OutFile $wv2Zip -UseBasicParsing
+              Expand-Archive -Path $wv2Zip -DestinationPath $wv2Dir -Force
+              Copy-Item "$wv2Dir\build\native\arm64\WebView2Loader.dll" -Destination "$($dwwLibs.FullName)\WebView2Loader.dll" -Force
+              Copy-Item "$wv2Dir\build\native\arm64\WebView2Loader.dll.lib" -Destination "$($dwwLibs.FullName)\WebView2Loader.dll.lib" -Force
+            }
+            flutter build windows --release
+            if ($LASTEXITCODE -ne 0) { Write-Error "Flutter Windows arm64 build failed"; exit 1 }
+            $releaseDir = "build/windows/arm64/runner/Release"
+            if (-not (Test-Path $releaseDir)) { $releaseDir = "build/windows/x64/runner/Release" }
+            cd $releaseDir
+            Compress-Archive -Path * -DestinationPath AnymeX-Windows-arm64.zip
+          } else {
+            dart run inno_bundle --no-installer
+            if ($LASTEXITCODE -ne 0) { Write-Error "inno_bundle failed"; exit 1 }
+            $issFile = "build\windows\x64\installer\Release\inno-script.iss"
+            $content = Get-Content $issFile -Raw
+            if ("${{ inputs.build-type }}" -eq "alpha") { $content = $content -replace 'AnymeX Alpha\.exe', 'anymex_alpha.exe' }
+            if ("${{ inputs.build-type }}" -eq "beta") { $content = $content -replace 'AnymeX Beta\.exe', 'anymex_beta.exe' }
+            $content = $content -replace ' skipifsilent', ''
+            Set-Content $issFile -Value $content -NoNewline
+            & iscc $issFile
+            if ($LASTEXITCODE -ne 0) { Write-Error "ISCC failed"; exit 1 }
+            cd build/windows/x64/runner/Release
+            Compress-Archive -Path * -DestinationPath AnymeX-Windows.zip
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x64'
+        with:
+          name: AnymeX-Windows-zip
+          path: main-repo/build/windows/x64/runner/Release/AnymeX-Windows.zip
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x64'
+        with:
+          name: AnymeX-Windows-installer
+          path: main-repo/build/windows/x64/installer/Release/AnymeX*-Installer.exe
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'arm64'
+        with:
+          name: AnymeX-Windows-arm64-zip
+          path: main-repo/build/windows/*/runner/Release/AnymeX-Windows-arm64.zip
