@@ -333,19 +333,27 @@ jobs:
         run: choco install unzip -y --no-progress
 
       - uses: subosito/flutter-action@v2
-        if: matrix.platform != 'linux' || matrix.arch != 'arm64'
+        if: matrix.arch != 'arm64' || matrix.platform == 'macos' || matrix.platform == 'ios'
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: ${{ github.event.inputs.build_type != 'alpha' }}
 
-      - name: Install Flutter (Linux ARM64)
-        if: matrix.platform == 'linux' && matrix.arch == 'arm64'
+      - name: Install Flutter (ARM64 via git)
+        if: (matrix.platform == 'linux' || matrix.platform == 'windows') && matrix.arch == 'arm64'
         shell: bash
         run: |
           git clone --depth 1 --branch "${{ env.FLUTTER_VERSION }}" https://github.com/flutter/flutter.git "$HOME/flutter"
-          echo "$HOME/flutter/bin" >> $GITHUB_PATH
+          if command -v cygpath >/dev/null 2>&1; then
+            cygpath -w "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          else
+            echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+          fi
           "$HOME/flutter/bin/flutter" --version
-          "$HOME/flutter/bin/flutter" precache --linux
+          if [ "${{ matrix.platform }}" = "linux" ]; then
+            "$HOME/flutter/bin/flutter" precache --linux
+          else
+            "$HOME/flutter/bin/flutter" precache --windows
+          fi
 
       - name: Fix line endings (Windows)
         if: runner.os == 'Windows'
