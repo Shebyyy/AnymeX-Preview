@@ -662,6 +662,31 @@ jobs:
       # BUILDS — each APK as individual artifact
       # ════════════════════════════════════════════
 
+      - name: Hash rhttp Cargo.lock (Android)
+        id: rhttp-cargo
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          cd main-repo
+          git checkout -- lib/Services/Mangayomi/Eval/JavaScript/Utils.dart 2>/dev/null || true
+          rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
+          flutter pub get
+          lock=$(find "${PUB_CACHE:-$HOME/.pub-cache}/hosted" -path '*/rhttp-*/rust/Cargo.lock' -print -quit)
+          if [ -z "$lock" ]; then
+            echo "hash=missing" >> "$GITHUB_OUTPUT"
+            echo "rhttp Cargo.lock not found"
+            exit 0
+          fi
+          echo "hash=$(sha256sum "$lock" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          echo "Using $lock"
+
+      - name: Cache rhttp cargo target (Android)
+        if: matrix.platform == 'android' && steps.rhttp-cargo.outputs.hash != 'missing'
+        uses: actions/cache@v4
+        with:
+          path: main-repo/build/rhttp/build/aarch64-linux-android
+          key: v1-${{ runner.os }}-rhttp-target-${{ steps.rhttp-cargo.outputs.hash }}
+
       - name: Build Android
         if: matrix.platform == 'android'
         run: |
@@ -941,10 +966,29 @@ jobs:
           rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
           flutter pub get
           dart run jni:setup
+          # macos-latest ships a partial x86_64 rust-std; repair it so universal builds work
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            host=$(rustc -vV | awk '/^host:/{print $2}')
+            if ! rustup target list --installed --toolchain stable | grep -qx 'x86_64-apple-darwin'; then
+              if [ "$host" != "x86_64-apple-darwin" ]; then
+                rm -rf "$(rustc --print sysroot)/lib/rustlib/x86_64-apple-darwin"
+              fi
+              if ! rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin; then
+                rustup toolchain uninstall stable
+                rustup toolchain install stable --profile minimal \
+                  --target aarch64-apple-darwin \
+                  --target x86_64-apple-darwin
+              fi
+            fi
+            rustup target add --toolchain stable aarch64-apple-darwin
+            rustup target list --installed --toolchain stable
+          fi
           flutter build macos --release
 
           APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then echo "❌ No .app found!"; exit 1; fi
+          echo "App architectures:"
+          lipo -info "$APP_PATH/Contents/MacOS/"* 2>/dev/null || true
 
           APP_NAME=$(basename "$APP_PATH" .app)
           DMG_VOL_NAME="$APP_NAME"
