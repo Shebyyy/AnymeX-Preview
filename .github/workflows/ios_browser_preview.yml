@@ -104,10 +104,83 @@ jobs:
       - name: Open browser preview
         env:
           SERVE_SIM_AUTH_TOKEN: ${{ secrets.SIM_VIEWER_TOKEN }}
+          DISCORD_WEBHOOK_BUILDS: ${{ secrets.DISCORD_WEBHOOK_BUILDS }}
           MINUTES: ${{ inputs.session_minutes }}
+          PR_NUMBERS: ${{ inputs.pr_numbers }}
+          ACTOR: ${{ github.actor }}
+          RUN_NUMBER: ${{ github.run_number }}
+          ACTION_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SOURCE: ${{ inputs.source }}
         run: |
           brew install cloudflared
-          npx --yes serve-sim@0.1.50 --tunnel "$UDID" &
+          npx --yes serve-sim@0.1.50 --tunnel "$UDID" > serve-sim.log 2>&1 &
           PID=$!
+
+          TUNNEL_URL=""
+          for i in $(seq 1 60); do
+            TUNNEL_URL=$(grep -oE 'https://[-0-9a-z]+\.trycloudflare\.com' serve-sim.log | head -n 1 || true)
+            [ -n "$TUNNEL_URL" ] && break
+            sleep 2
+          done
+
+          if [ -z "$TUNNEL_URL" ]; then
+            echo "❌ Failed to detect browser preview URL"
+            cat serve-sim.log || true
+            kill $PID || true
+            exit 1
+          fi
+
+          echo "========================================================"
+          echo "OPEN iOS SIMULATOR IN BROWSER:"
+          echo "$TUNNEL_URL"
+          echo "Password: use SIM_VIEWER_TOKEN secret"
+          echo "========================================================"
+
+          DISCORD_ID=""
+          case "$ACTOR" in
+            Shebyyy)   DISCORD_ID="612532963938271232" ;;
+            RyanYuuki) DISCORD_ID="981190698090967070" ;;
+            *)         DISCORD_ID="" ;;
+          esac
+          MENTION=$([ -n "$DISCORD_ID" ] && echo "<@${DISCORD_ID}>" || echo "")
+
+          PR_DISPLAY="${PR_NUMBERS:-None}"
+          DESCRIPTION=$(printf '📱 **iOS Simulator Preview is Live!**\n\n🔗 **Open in Browser:** %s\n🔑 **Password:** use `SIM_VIEWER_TOKEN` secret\n\n⚙️ Build #%s | Source: `%s`\n🌿 Repo/Branch: `%s` / `%s`\n🔀 PRs: %s\n⏱️ Alive for: %s min (cancel run when done)\n\n[🔗 View Run](%s)' \
+            "$TUNNEL_URL" \
+            "$RUN_NUMBER" "$SOURCE" \
+            "$SOURCE_REPO" "$BRANCH" \
+            "$PR_DISPLAY" \
+            "$MINUTES" \
+            "$ACTION_URL")
+
+          PAYLOAD=$(jq -n \
+            --arg title "📱 iOS Browser Preview: $SOURCE_REPO@$BRANCH" \
+            --arg description "$DESCRIPTION" \
+            --argjson color 3066993 \
+            --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
+            '{
+              "embeds": [{
+                "title": $title,
+                "description": $description,
+                "color": $color,
+                "timestamp": $timestamp
+              }]
+            }')
+          if [ -n "$MENTION" ]; then
+            PAYLOAD=$(echo "$PAYLOAD" | jq --arg mention "$MENTION" '. + {"content": $mention}')
+          fi
+
+          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "${DISCORD_WEBHOOK_BUILDS}?wait=true" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" || true)
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          echo "Discord response ($HTTP_CODE): $BODY"
+          if [ -z "$HTTP_CODE" ] || [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "⚠️ Discord notification failed"
+          else
+            echo "✅ Discord notification sent"
+          fi
+
           sleep $((MINUTES * 60))
-          kill $PID
+          kill $PID || true
