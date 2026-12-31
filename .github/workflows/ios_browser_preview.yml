@@ -104,7 +104,9 @@ jobs:
           ACTION_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SOURCE: ${{ inputs.source }}
         run: |
-          brew install cloudflared
+          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz" -o /tmp/cloudflared.tgz
+          tar -xzf /tmp/cloudflared.tgz -C /tmp
+          export PATH="/tmp:$PATH"
           npx --yes serve-sim@0.1.50 --tunnel "$UDID" > serve-sim.log 2>&1 &
           PID=$!
 
