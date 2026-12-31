@@ -331,7 +331,14 @@ jobs:
             '{ "embeds": [{ "title": ("🔨 Sheby Build: " + $tag), "description": $description, "color": $color, "fields": ., "footer": { "text": $footer }, "timestamp": $timestamp }] }')
 
           [ -n "$MENTION" ] && PAYLOAD=$(echo "$PAYLOAD" | jq --arg mention "$MENTION" '. + {"content": $mention}')
-          curl -s -X POST "${{ secrets.DISCORD_WEBHOOK_BUILDS }}" \
+          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "${{ secrets.DISCORD_WEBHOOK_BUILDS }}?wait=true" \
             -H "Content-Type: application/json" \
-            -d "$PAYLOAD"
+            -d "$PAYLOAD")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          echo "Discord response ($HTTP_CODE): $BODY"
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "❌ Discord notification failed"
+            exit 1
+          fi
           echo "✅ Discord notification sent"
