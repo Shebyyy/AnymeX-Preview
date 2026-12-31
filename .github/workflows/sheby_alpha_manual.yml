@@ -325,7 +325,7 @@ jobs:
         if: matrix.platform == 'android' || matrix.platform == 'linux' || matrix.platform == 'windows' || matrix.platform == 'macos'
         with:
           distribution: "temurin"
-          java-version: "17"
+          java-version: ${{ matrix.platform == 'windows' && matrix.arch == 'arm64' && '21' || '17' }}
 
       - name: Install unzip for Flutter setup (Windows)
         if: runner.os == 'Windows'
@@ -333,9 +333,19 @@ jobs:
         run: choco install unzip -y --no-progress
 
       - uses: subosito/flutter-action@v2
+        if: !(matrix.platform == 'linux' && matrix.arch == 'arm64')
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: ${{ github.event.inputs.build_type != 'alpha' }}
+
+      - name: Install Flutter (Linux ARM64)
+        if: matrix.platform == 'linux' && matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${{ env.FLUTTER_VERSION }}" https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> $GITHUB_PATH
+          "$HOME/flutter/bin/flutter" --version
+          "$HOME/flutter/bin/flutter" precache --linux
 
       - name: Fix line endings (Windows)
         if: runner.os == 'Windows'
