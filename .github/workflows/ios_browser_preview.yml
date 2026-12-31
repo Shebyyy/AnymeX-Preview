@@ -1,0 +1,113 @@
+name: iOS Browser Preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Where to build from"
+        type: choice
+        default: sheby
+        options: [ryan, sheby, fork]
+      fork_repo:
+        description: "Only for fork: owner/repo"
+        default: ""
+      branch:
+        description: "Branch name. Type list to only show branches"
+        default: "main"
+      pr_numbers:
+        description: "PRs to merge, e.g. 123,456"
+        default: ""
+      session_minutes:
+        description: "Minutes to keep the preview open"
+        default: "20"
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_REPO: ${{ inputs.source == 'ryan' && 'RyanYuuki/AnymeX' || inputs.source == 'sheby' && 'Shebyyy/AnymeX' || inputs.fork_repo }}
+  BRANCH: ${{ inputs.branch }}
+
+jobs:
+  branches:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show branches
+        run: |
+          [[ "$SOURCE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Set fork_repo as owner/repo"; exit 1; }
+          { echo "### Branches in $SOURCE_REPO"
+            git ls-remote --heads "https://github.com/$SOURCE_REPO.git" | sed 's#.*refs/heads/#- #'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  preview:
+    needs: branches
+    if: inputs.branch != 'list'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: assets-repo
+          persist-credentials: false
+
+      - name: Check viewer password
+        env:
+          TOKEN: ${{ secrets.SIM_VIEWER_TOKEN }}
+        run: '[ ${#TOKEN} -ge 20 ] || { echo "Add a SIM_VIEWER_TOKEN secret (20+ characters)"; exit 1; }'
+
+      - name: Clone source and merge PRs
+        env:
+          PRS: ${{ inputs.pr_numbers }}
+        run: |
+          git clone --branch "$BRANCH" "https://github.com/$SOURCE_REPO.git" main-repo
+          cd main-repo
+          git config user.email ci-bot@github.com
+          git config user.name "CI Bot"
+          for PR in ${PRS//,/ }; do
+            git fetch origin "refs/pull/$PR/head"
+            git merge --no-ff -m "merge PR #$PR" FETCH_HEAD
+          done
+
+      - uses: ./assets-repo/.github/actions/setup-flutter-env
+        with:
+          platform: ios
+          arch: arm64
+          versions-file: assets-repo/.github/ci-versions.env
+
+      - name: Add simulator Rust target
+        run: rustup target add aarch64-apple-ios-sim
+
+      - uses: ./assets-repo/.github/actions/setup-env
+        with:
+          secrets-json: ${{ toJSON(secrets) }}
+
+      - name: Place env in source repo
+        run: cp .env main-repo/.env
+
+      - name: Build for iOS Simulator
+        working-directory: main-repo
+        run: |
+          flutter pub get
+          flutter build ios --simulator --debug
+
+      - name: Boot simulator and install
+        working-directory: main-repo
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          APP=build/ios/iphonesimulator/Runner.app
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Open browser preview
+        env:
+          SERVE_SIM_AUTH_TOKEN: ${{ secrets.SIM_VIEWER_TOKEN }}
+          MINUTES: ${{ inputs.session_minutes }}
+        run: |
+          brew install cloudflared
+          npx --yes serve-sim@0.1.50 --tunnel "$UDID" &
+          PID=$!
+          sleep $((MINUTES * 60))
+          kill $PID
