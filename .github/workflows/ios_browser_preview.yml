@@ -50,11 +50,6 @@ jobs:
           path: assets-repo
           persist-credentials: false
 
-      - name: Check viewer password
-        env:
-          TOKEN: ${{ secrets.SIM_VIEWER_TOKEN }}
-        run: '[ ${#TOKEN} -ge 20 ] || { echo "Add a SIM_VIEWER_TOKEN secret (20+ characters)"; exit 1; }'
-
       - name: Clone source and merge PRs
         env:
           PRS: ${{ inputs.pr_numbers }}
@@ -103,7 +98,6 @@ jobs:
 
       - name: Open browser preview
         env:
-          SERVE_SIM_AUTH_TOKEN: ${{ secrets.SIM_VIEWER_TOKEN }}
           DISCORD_WEBHOOK_BUILDS: ${{ secrets.DISCORD_WEBHOOK_BUILDS }}
           MINUTES: ${{ inputs.session_minutes }}
           PR_NUMBERS: ${{ inputs.pr_numbers }}
@@ -116,14 +110,14 @@ jobs:
           npx --yes serve-sim@0.1.50 --tunnel "$UDID" > serve-sim.log 2>&1 &
           PID=$!
 
-          TUNNEL_URL=""
+          VIEWER_URL=""
           for i in $(seq 1 60); do
-            TUNNEL_URL=$(grep -oE 'https://[-0-9a-z]+\.trycloudflare\.com' serve-sim.log | head -n 1 || true)
-            [ -n "$TUNNEL_URL" ] && break
+            VIEWER_URL=$(grep -oE 'https://[^[:space:]]+#token=[^[:space:]]+' serve-sim.log | head -n 1 || true)
+            [ -n "$VIEWER_URL" ] && break
             sleep 2
           done
 
-          if [ -z "$TUNNEL_URL" ]; then
+          if [ -z "$VIEWER_URL" ]; then
             echo "❌ Failed to detect browser preview URL"
             cat serve-sim.log || true
             kill $PID || true
@@ -132,8 +126,7 @@ jobs:
 
           echo "========================================================"
           echo "OPEN iOS SIMULATOR IN BROWSER:"
-          echo "$TUNNEL_URL"
-          echo "Password: use SIM_VIEWER_TOKEN secret"
+          echo "$VIEWER_URL"
           echo "========================================================"
 
           DISCORD_ID=""
@@ -145,8 +138,8 @@ jobs:
           MENTION=$([ -n "$DISCORD_ID" ] && echo "<@${DISCORD_ID}>" || echo "")
 
           PR_DISPLAY="${PR_NUMBERS:-None}"
-          DESCRIPTION=$(printf '📱 **iOS Simulator Preview is Live!**\n\n🔗 **Open in Browser:** %s\n🔑 **Password:** use `SIM_VIEWER_TOKEN` secret\n\n⚙️ Build #%s | Source: `%s`\n🌿 Repo/Branch: `%s` / `%s`\n🔀 PRs: %s\n⏱️ Alive for: %s min (cancel run when done)\n\n[🔗 View Run](%s)' \
-            "$TUNNEL_URL" \
+          DESCRIPTION=$(printf '📱 **iOS Simulator Preview is Live!**\n\n🔗 **Open in Browser:** %s\n\n⚙️ Build #%s | Source: `%s`\n🌿 Repo/Branch: `%s` / `%s`\n🔀 PRs: %s\n⏱️ Alive for: %s min (cancel run when done)\n\n[🔗 View Run](%s)' \
+            "$VIEWER_URL" \
             "$RUN_NUMBER" "$SOURCE" \
             "$SOURCE_REPO" "$BRANCH" \
             "$PR_DISPLAY" \
@@ -170,7 +163,10 @@ jobs:
             PAYLOAD=$(echo "$PAYLOAD" | jq --arg mention "$MENTION" '. + {"content": $mention}')
           fi
 
-          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "${DISCORD_WEBHOOK_BUILDS}?wait=true" \
+          WEBHOOK="${DISCORD_WEBHOOK_BUILDS}"
+          SEP="?"
+          [[ "$WEBHOOK" == *"?"* ]] && SEP="&"
+          RESPONSE=$(curl -sS -w "\n%{http_code}" -X POST "${WEBHOOK}${SEP}wait=true" \
             -H "Content-Type: application/json" \
             -d "$PAYLOAD" || true)
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
