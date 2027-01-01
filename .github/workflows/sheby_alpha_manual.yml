@@ -277,7 +277,7 @@ jobs:
               local SIZE
               URL=$(echo "$VALUE" | cut -d'|' -f1)
               SIZE=$(echo "$VALUE" | cut -d'|' -f2)
-              echo "**${LABEL}** | [Download](${URL}) | [View](${URL}/view) | ${SIZE}"
+              echo "**${LABEL}** [Download](${URL}) · [View](${URL}/view) ${SIZE}"
             fi
           }
 
