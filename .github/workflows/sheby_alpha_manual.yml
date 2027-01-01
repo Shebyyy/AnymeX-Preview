@@ -173,7 +173,7 @@ jobs:
                 for (i=1; size>=1024 && i<4; i++) size/=1024;
                 printf "%.1f %s", size, unit[i]
               }')
-              echo "https://yes.nightly-gutter.workers.dev/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
+              echo "https://better.ntly.workers.dev/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
             else
               echo ""
             fi
@@ -207,7 +207,7 @@ jobs:
           RUN_ID="${{ github.run_id }}"
           REPO="${{ github.repository }}"
           ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
-          ARTIFACTS_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
+          ARTIFACTS_URL="https://better.ntly.workers.dev/${REPO}/actions/runs/${RUN_ID}"
 
           DISCORD_ID="${{ github.event.inputs.triggered_by }}"
           if ! [[ "$DISCORD_ID" =~ ^[0-9]+$ ]]; then
@@ -273,7 +273,11 @@ jobs:
           make_line() {
             local LABEL="$1" VALUE="$2"
             if [ -n "$VALUE" ]; then
-              echo "**${LABEL}** | [Download]($(echo "$VALUE" | cut -d'|' -f1)) | $(echo "$VALUE" | cut -d'|' -f2)"
+              local URL
+              local SIZE
+              URL=$(echo "$VALUE" | cut -d'|' -f1)
+              SIZE=$(echo "$VALUE" | cut -d'|' -f2)
+              echo "**${LABEL}** | [Download](${URL}) | [View](${URL}/view) | ${SIZE}"
             fi
           }
 

@@ -159,7 +159,7 @@ jobs:
             local SIZE=$(jq -r --arg name "$NAME" '.artifacts[] | select(.name == $name) | .size_in_bytes' artifacts.json)
             if [ -n "$ID" ] && [ "$ID" != "null" ]; then
               SIZE_HR=$(awk -v size="$SIZE" 'BEGIN{ split("B KB MB GB", unit); for (i=1; size>=1024 && i<4; i++) size/=1024; printf "%.1f %s", size, unit[i] }')
-              echo "https://yes.nightly-gutter.workers.dev/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
+              echo "https://better.ntly.workers.dev/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/$ID|$SIZE_HR"
             else echo ""; fi
           }
           echo "APK_ARM64=$(get_artifact "AnymeX-Android-arm64-v8a")"               >> $GITHUB_ENV
@@ -189,7 +189,7 @@ jobs:
           RUN_ID="${{ github.run_id }}"
           REPO="${{ github.repository }}"
           ACTION_URL="https://github.com/${REPO}/actions/runs/${RUN_ID}"
-          ARTIFACTS_URL="https://yes.nightly-gutter.workers.dev/${REPO}/actions/runs/${RUN_ID}"
+          ARTIFACTS_URL="https://better.ntly.workers.dev/${REPO}/actions/runs/${RUN_ID}"
           DISCORD_ID="${{ github.event.inputs.triggered_by }}"
           if ! [[ "$DISCORD_ID" =~ ^[0-9]+$ ]]; then
             case "${{ github.actor }}" in
@@ -214,7 +214,15 @@ jobs:
           if [ "$ALL_SUCCESS" = true ] && [ "$SOME_PASSED" = true ]; then OVERALL_EMOJI="✅"; OVERALL_LABEL="All builds passed"; COLOR=3066993
           elif [ "$ANY_FAILED" = true ] && [ "$SOME_PASSED" = true ]; then OVERALL_EMOJI="⚠️"; OVERALL_LABEL="Some builds failed"; COLOR=16776960
           else OVERALL_EMOJI="❌"; OVERALL_LABEL="Build failed"; COLOR=15158332; fi
-          make_line() { [ -n "$2" ] && echo "**$1** | [Download]($(echo "$2" | cut -d'|' -f1)) | $(echo "$2" | cut -d'|' -f2)"; }
+          make_line() {
+            if [ -n "$2" ]; then
+              local URL
+              local SIZE
+              URL=$(echo "$2" | cut -d'|' -f1)
+              SIZE=$(echo "$2" | cut -d'|' -f2)
+              echo "**$1** | [Download](${URL}) | [View](${URL}/view) | ${SIZE}"
+            fi
+          }
           ANDROID_FIELD=""; [ -n "$APK_ARM64" ] && ANDROID_FIELD+="$(make_line "arm64-v8a" "$APK_ARM64")\n"; [ -n "$APK_ARMEABI" ] && ANDROID_FIELD+="$(make_line "armeabi-v7a" "$APK_ARMEABI")\n"; [ -n "$APK_UNIVERSAL" ] && ANDROID_FIELD+="$(make_line "universal" "$APK_UNIVERSAL")\n"; [ -n "$APK_X86" ] && ANDROID_FIELD+="$(make_line "x86_64" "$APK_X86")\n"
           WINDOWS_FIELD=""; [ -n "$WIN_INSTALLER" ] && WINDOWS_FIELD+="$(make_line "Installer .exe (x64)" "$WIN_INSTALLER")\n"; [ -n "$WIN_ZIP" ] && WINDOWS_FIELD+="$(make_line "Portable .zip (x64)" "$WIN_ZIP")\n"; [ -n "$WIN_ARM64_ZIP" ] && WINDOWS_FIELD+="$(make_line "Portable .zip (arm64)" "$WIN_ARM64_ZIP")\n"
           LINUX_FIELD=""; [ -n "$LINUX_APPIMAGE" ] && LINUX_FIELD+="$(make_line "AppImage (x64)" "$LINUX_APPIMAGE")\n"; [ -n "$LINUX_RPM" ] && LINUX_FIELD+="$(make_line "RPM (x64)" "$LINUX_RPM")\n"; [ -n "$LINUX_DEB" ] && LINUX_FIELD+="$(make_line "DEB (x64)" "$LINUX_DEB")\n"; [ -n "$LINUX_ZIP" ] && LINUX_FIELD+="$(make_line "Zip (x64)" "$LINUX_ZIP")\n"; [ -n "$LINUX_ARM64_APPIMAGE" ] && LINUX_FIELD+="$(make_line "AppImage (arm64)" "$LINUX_ARM64_APPIMAGE")\n"; [ -n "$LINUX_ARM64_RPM" ] && LINUX_FIELD+="$(make_line "RPM (arm64)" "$LINUX_ARM64_RPM")\n"; [ -n "$LINUX_ARM64_DEB" ] && LINUX_FIELD+="$(make_line "DEB (arm64)" "$LINUX_ARM64_DEB")\n"; [ -n "$LINUX_ARM64_ZIP" ] && LINUX_FIELD+="$(make_line "Zip (arm64)" "$LINUX_ARM64_ZIP")\n"
