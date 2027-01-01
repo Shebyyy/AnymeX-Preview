@@ -236,7 +236,22 @@ jobs:
           IOS_FIELD=""; [ -n "$IOS" ] && IOS_FIELD+="$(make_line "IPA" "$IOS")\n"
           MACOS_FIELD=""; [ -n "$MACOS" ] && MACOS_FIELD+="$(make_line "DMG (Universal)" "$MACOS")\n"
           FIELDS="[]"
-          add_field() { local V="$(echo -e "$2" | sed '/^$/d')"; [ -n "$V" ] && FIELDS=$(echo "$FIELDS" | jq --arg name "$1" --arg value "$V" '. + [{"name": $name, "value": $value, "inline": false}]'); }
+          add_field() {
+            local NAME="$1" V="$(echo -e "$2" | sed '/^$/d')"
+            [ -z "$V" ] && return
+            local PART="" LEN=0 LINE
+            while IFS= read -r LINE; do
+              [ -z "$LINE" ] && continue
+              local L=${#LINE}
+              if [ $((LEN + L + 1)) -gt 1000 ] && [ -n "$PART" ]; then
+                FIELDS=$(echo "$FIELDS" | jq --arg name "$NAME" --arg value "$PART" '. + [{"name": $name, "value": $value, "inline": false}]')
+                NAME="$1 (cont.)"; PART="$LINE"; LEN=$L
+              else
+                if [ -n "$PART" ]; then PART="$PART"$'\n'"$LINE"; LEN=$((LEN + L + 1)); else PART="$LINE"; LEN=$L; fi
+              fi
+            done <<< "$V"
+            [ -n "$PART" ] && FIELDS=$(echo "$FIELDS" | jq --arg name "$NAME" --arg value "$PART" '. + [{"name": $name, "value": $value, "inline": false}]')
+          }
           [ -n "$ANDROID_FIELD" ] && add_field "📱 Android" "$ANDROID_FIELD"; [ -n "$WINDOWS_FIELD" ] && add_field "🪟 Windows" "$WINDOWS_FIELD"; [ -n "$LINUX_FIELD" ] && add_field "🐧 Linux" "$LINUX_FIELD"; [ -n "$IOS_FIELD" ] && add_field "🍎 iOS" "$IOS_FIELD"; [ -n "$MACOS_FIELD" ] && add_field "🖥️ macOS" "$MACOS_FIELD"
           STATUS_VALUE="$(echo -e "$STATUS_LINES" | sed '/^$/d')"; [ -n "$STATUS_VALUE" ] && FIELDS=$(echo "$FIELDS" | jq --arg value "$STATUS_VALUE" '. + [{"name": "🏗️ Build Status", "value": $value, "inline": false}]')
           DESCRIPTION=$(printf '%s %s\n\n⚙️ Build #%s | %s\n👤 Triggered by: %s\n🔀 Merged PRs:%s\n🖥️ Platforms: %s\n\n[🔗 View Run](%s)\n[📦 All Artifacts (No Login)](%s)' "$OVERALL_EMOJI" "$OVERALL_LABEL" "$RUN_NUMBER" "$BUILD_TYPE" "${{ github.actor }}" "$PR_DISPLAY" "$PLATFORMS" "$ACTION_URL" "$ARTIFACTS_URL")
