@@ -85,11 +85,7 @@ jobs:
       - name: Setup Linux
         run: |
           sudo apt-get update -qq
-          EXTRA_PKGS=""
-          if [ "${{ matrix.arch }}" != "arm64" ] && grep -Eq '^[[:space:]]*ffmpeg_kit_flutter_new[a-z0-9_]*:' main-repo/pubspec.yaml; then
-            EXTRA_PKGS="libjson-glib-dev"
-          fi
-          sudo apt-get install -y -qq ninja-build cmake maven clang mpv libgtk-3-dev libblkid-dev liblzma-dev pkg-config libmpv-dev webkit2gtk-4.1 fuse rpm elfutils dpkg-dev $EXTRA_PKGS
+          sudo apt-get install -y -qq ninja-build cmake maven clang mpv libgtk-3-dev libblkid-dev liblzma-dev pkg-config libmpv-dev webkit2gtk-4.1 fuse rpm elfutils dpkg-dev
           if [ "${{ matrix.arch }}" = "arm64" ]; then
             APPIMAGE_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-aarch64.AppImage"
           else
@@ -109,13 +105,6 @@ jobs:
           cd main-repo
           git checkout -- lib/Services/Mangayomi/Eval/JavaScript/Utils.dart 2>/dev/null || true
           rm -rf "${PUB_CACHE:-$HOME/.pub-cache}/git"
-          if [ "${{ matrix.arch }}" = "arm64" ] && grep -Eq '^[[:space:]]*ffmpeg_kit_flutter_new_min:' pubspec.yaml && [ -d packages/ffmpeg_kit_arm64_stub ]; then
-            cat > pubspec_overrides.yaml << 'OVERRIDE_EOF'
-          dependency_overrides:
-            ffmpeg_kit_flutter_new_min:
-              path: packages/ffmpeg_kit_arm64_stub
-          OVERRIDE_EOF
-          fi
           flutter pub get
           flutter build linux --release
 

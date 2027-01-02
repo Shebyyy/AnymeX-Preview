@@ -145,13 +145,6 @@ jobs:
           cd main-repo
           $pubGitDir = if ($env:PUB_CACHE) { "$env:PUB_CACHE\git" } else { "$HOME\.pub-cache\git" }
           if (Test-Path $pubGitDir) { Remove-Item -Recurse -Force $pubGitDir }
-          if ("${{ matrix.arch }}" -eq "arm64" -and (Select-String -Path "pubspec.yaml" -Pattern '^\s*ffmpeg_kit_flutter_new_min:' -Quiet) -and (Test-Path "packages/ffmpeg_kit_arm64_stub")) {
-            @(
-              "dependency_overrides:"
-              "  ffmpeg_kit_flutter_new_min:"
-              "    path: packages/ffmpeg_kit_arm64_stub"
-            ) | Set-Content -Path "pubspec_overrides.yaml" -Encoding utf8
-          }
           flutter pub get
           dart run jni:setup
           if ("${{ matrix.arch }}" -eq "arm64") {
