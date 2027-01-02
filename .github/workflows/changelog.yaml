@@ -86,7 +86,7 @@ jobs:
 
           echo "Jobs data retrieved"
 
-          REQUIRED_JOBS=("build-all-platforms (android, ubuntu-latest)" "build-all-platforms (linux, ubuntu-latest)" "build-all-platforms (windows, windows-latest)" "build-all-platforms (macos, macos-latest)" "build-all-platforms (ios, macos-latest)")
+          REQUIRED_JOBS=("build-android / build (split)" "build-android / build (universal)" "build-linux / build (x64, ubuntu-latest)" "build-linux / build (arm64, ubuntu-24.04-arm)" "build-windows / build (x64, windows-latest)" "build-windows / build (arm64, windows-11-arm)" "build-macos / build" "build-ios / build")
 
           ALL_SUCCESS=true
 
@@ -108,11 +108,12 @@ jobs:
 
           if [ "$ALL_SUCCESS" = true ]; then
             echo "✅ All required build jobs succeeded"
+            echo "all_jobs_success=true" >> $GITHUB_OUTPUT
           else
             echo "❌ Some required build jobs failed, skipping changelog generation"
+            echo "all_jobs_success=false" >> $GITHUB_OUTPUT
+            exit 1
           fi
-
-          echo "all_jobs_success=$ALL_SUCCESS" >> $GITHUB_OUTPUT
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -332,7 +333,7 @@ jobs:
 
           echo "Jobs data retrieved"
 
-          REQUIRED_JOBS=("build-all-platforms (android, ubuntu-latest)" "build-all-platforms (linux, ubuntu-latest)" "build-all-platforms (windows, windows-latest)" "build-all-platforms (macos, macos-latest)" "build-all-platforms (ios, macos-latest)")
+          REQUIRED_JOBS=("build-android / build (split)" "build-android / build (universal)" "build-linux / build (x64, ubuntu-latest)" "build-linux / build (arm64, ubuntu-24.04-arm)" "build-windows / build (x64, windows-latest)" "build-windows / build (arm64, windows-11-arm)" "build-macos / build" "build-ios / build")
 
           ALL_SUCCESS=true
 
@@ -354,11 +355,12 @@ jobs:
 
           if [ "$ALL_SUCCESS" = true ]; then
             echo "✅ All required build jobs succeeded"
+            echo "all_jobs_success=true" >> $GITHUB_OUTPUT
           else
             echo "❌ Some required build jobs failed, skipping changelog generation"
+            echo "all_jobs_success=false" >> $GITHUB_OUTPUT
+            exit 1
           fi
-
-          echo "all_jobs_success=$ALL_SUCCESS" >> $GITHUB_OUTPUT
 
       - name: Checkout Beta Repo
         uses: actions/checkout@v4
